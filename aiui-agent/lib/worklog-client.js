@@ -24,7 +24,10 @@ export const worklogClient = {
     return request(base + '/' + encodeURIComponent(id) + '/transcribe-text', { method: 'POST',
       json: { raw_transcript: raw, edited_transcript: edited || null, transcription_method: method } });
   },
-  structure(id, mode) { return request(base + '/' + encodeURIComponent(id) + '/structure', { method: 'POST', json: { mode: mode || 'rules' }, timeoutMs: 40000 }); },
+  structure(id, mode, analyzePhotos) {
+    return request(base + '/' + encodeURIComponent(id) + '/structure', { method: 'POST',
+      json: { mode: mode || 'rules', analyze_photos: Boolean(analyzePhotos) }, timeoutMs: 40000 });
+  },
   confirm(id, key, structured) {
     return request(base + '/' + encodeURIComponent(id) + '/confirm', { method: 'POST', json: { idempotency_key: key, confirmed: true, structured } });
   },
@@ -38,11 +41,15 @@ export function newJournal() { return { clientDraftId: newIdempotencyKey('wld'),
 
 // ------------------------------------------------------------------ review helpers (pure; same rules as the server)
 export const CATS = ['observations', 'actions_completed', 'follow_up_actions', 'actions_unclear'];
+// photo AI candidates (only after an explicit "photo AI" request); never part of the record unless moved to observations
+export const PHOTO_CAT = 'visual_observation_candidates';
 const PROBLEM = /(부족|누락|파손|고장|불량|오염|손상|분실|만료|미작동|깨짐|결함|오작동|이상(?!\s*(없|무))|문제(?!\s*없))/;
 const NORMAL = /(정상|양호|이상\s*없|문제\s*없|이상\s*무)/;
+// same as worklog_parser.NOT_DONE: a stated "not done" keeps the log in "check needed"
+const NOT_DONE = /(안\s*(했|함|됨|됐|해|된)|못\s*(했|함|해|됨)|(하|되)지\s*(않|못)|않았|못했|미완료|미완|미실시|미조치|완료\s*(안|못|되지)|아직\s*안)/;
 
 export function statusOf(s) {
-  if (s.follow_up_actions.length || s.actions_unclear.length || s.observations.some((o) => PROBLEM.test(o))) return '확인 필요';
+  if (s.follow_up_actions.length || s.actions_unclear.length || s.observations.some((o) => PROBLEM.test(o) || NOT_DONE.test(o))) return '확인 필요';
   if (s.actions_completed.length) return '조치 완료';
   if (s.observations.length && s.observations.every((o) => NORMAL.test(o))) return '정상';
   return '기록';
@@ -61,8 +68,9 @@ export function summaryOf(s) {
 
 // Move one item to another list (or delete with to=null). Returns a new object; marks it as edited by the person.
 export function moveItem(s, from, index, to) {
+  if (from === PHOTO_CAT && to && to !== 'observations') return s;  // a photo can show a state, never a completed action
   const n = JSON.parse(JSON.stringify(s));
-  const item = n[from].splice(index, 1)[0];
+  const item = (n[from] || []).splice(index, 1)[0];
   if (item === undefined) return s;
   if (to && n[to].indexOf(item) < 0) n[to].push(item);
   n.status = statusOf(n);
@@ -78,6 +86,7 @@ export function reviewSteps(s, t) {
   const steps = [{ key: 'info', title: t.wlInfo, lines: [
     s.work_date + ' · ' + s.work_type, (s.product_candidates.length ? s.product_candidates.join(', ') : t.wlNoProduct),
     s.uncertain_fields.length ? t.wlUncertain + ': ' + s.uncertain_fields.join(', ') : '',
+    photoLineOf(s, t),
   ].filter(Boolean), items: [] }];
   const titles = { observations: t.wlObs, actions_completed: t.wlDone, follow_up_actions: t.wlTodo, actions_unclear: t.wlUnclear };
   CATS.forEach((c) => {
@@ -85,7 +94,24 @@ export function reviewSteps(s, t) {
     steps.push({ key: c, title: titles[c], lines: s[c].length ? [] : [t.wlNone],
       items: s[c].map((text, i) => ({ id: c + ':' + i, cat: c, index: i, text })) });
   });
+  const vc = s[PHOTO_CAT] || [];
+  if (vc.length) {
+    steps.push({ key: PHOTO_CAT, title: t.wlPhotoAiCands, lines: [t.wlPhotoAiNote],
+      items: vc.map((text, i) => ({ id: PHOTO_CAT + ':' + i, cat: PHOTO_CAT, index: i, text })) });
+  }
   return steps;
+}
+
+// "attached" and "analysed by AI" are never shown as the same thing
+export function photoLineOf(s, t) {
+  const pa = s.photo_analysis || {};
+  const attached = pa.photos_attached !== undefined ? pa.photos_attached : (s.photo_ids || []).length;
+  if (!attached) return '';
+  if (pa.status === 'ok') {
+    return t.wlPhotoAiDone + ' ' + (pa.photos_analyzed || 0) + '/' + attached + (pa.is_demo ? ' (' + t.wlDemo + ')' : '');
+  }
+  const why = { disabled: t.wlPhotoAiOff, failed: t.wlPhotoAiFail, skipped: t.wlPhotoAiSkipped }[pa.status] || t.wlPhotoNotAnalyzed;
+  return t.wlPhotos + ' ' + attached + ' ' + t.wlAttached + ' (' + why + ')';
 }
 
 export function listLine(item) {

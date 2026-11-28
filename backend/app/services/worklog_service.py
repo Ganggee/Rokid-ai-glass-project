@@ -212,7 +212,8 @@ def transcript_of(r) -> str:
     return (r["edited_transcript"] or r["raw_transcript"] or "").strip()
 
 
-def structure_preview(conn, settings, wid: str, *, mode: str = "rules", llm_text: str | None = None) -> dict[str, Any]:
+def structure_preview(conn, settings, wid: str, *, mode: str = "rules", llm_text: str | None = None,
+                      analyze_photos: bool = False) -> dict[str, Any]:
     r = _draft(conn, wid)
     text = transcript_of(r)
     if not text:
@@ -229,6 +230,23 @@ def structure_preview(conn, settings, wid: str, *, mode: str = "rules", llm_text
         preview = worklog_llm.refine(conn, settings, base, text, mode=mode, llm_text=llm_text,
                                      user_fields={"location": r["location_text"], "assignee": r["assignee_text"],
                                                   "products": r["products_text"]})
+    # WORKLOG-01: photos are only "attached" unless the person asked for photo AI and a provider is set
+    from . import worklog_vision
+
+    rows = conn.execute("SELECT id, position, file_path, privacy_flag FROM worklog_photos WHERE worklog_id = ? "
+                        "ORDER BY position", (wid,)).fetchall()
+    if analyze_photos:
+        pa = worklog_vision.analyze(settings, [dict(x) for x in rows], settings.upload_dir)
+        preview["visual_observation_candidates"] = pa.pop("candidates")
+        preview["warnings"] = list(preview["warnings"]) + pa["warnings"] + worklog_vision.mismatch_warnings(
+            preview["visual_observation_candidates"], preview["product_candidates"])
+        if pa["is_demo"]:
+            preview["is_demo"] = True
+    else:
+        pa = {"status": "not_requested", "provider": worklog_vision.status(settings)["provider"],
+              "analyzed_photo_ids": [], "warnings": []}
+    preview["photo_analysis"] = {"status": pa["status"], "provider": pa["provider"], "photos_attached": len(rows),
+                                 "photos_analyzed": len(pa["analyzed_photo_ids"]), "is_demo": bool(pa.get("is_demo"))}
     with write_transaction(conn):
         conn.execute("UPDATE worklogs SET preview_json = ?, updated_at = ? WHERE id = ?",
                      (json.dumps(preview, ensure_ascii=False), utcnow(), wid))
@@ -269,6 +287,8 @@ def confirm(conn, settings, wid: str, *, idempotency_key: str, confirmed: bool, 
         known = {p["photo_id"] for p in _photos(conn, wid)}
         structured = dict(structured)
         structured["photo_ids"] = [p for p in structured.get("photo_ids") or sorted(known) if p in known]
+        # photo AI candidates the person did not move into the record are not kept (WORKLOG-01)
+        structured["visual_observation_candidates"] = []
         if structured.get("work_date") != r["work_date"]:
             conn.execute("UPDATE worklogs SET work_date = ?, work_date_source = 'user' WHERE id = ?",
                          (structured["work_date"], wid))

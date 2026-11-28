@@ -249,6 +249,8 @@ class StructureIn(BaseModel):
         default="rules", description="rules = no AI; llm/auto = server WORKLOG_LLM_PROVIDER (falls back to rules); "
         "device_llm = the glasses send their LanguageModel reply in llm_text (validated the same way)")
     llm_text: Optional[str] = Field(default=None, max_length=8000)
+    analyze_photos: bool = Field(default=False, description="ask WORKLOG_VISION_PROVIDER for visible-content candidates "
+                                 "(explicit request only; result goes to visual_observation_candidates)")
 
 
 class WorklogStructured(BaseModel):
@@ -273,6 +275,7 @@ class WorklogStructured(BaseModel):
     uncertain_fields: list[_Short] = Field(default_factory=list, max_length=10)
     photo_ids: list[_Short] = Field(default_factory=list, max_length=10)
     visual_observation_candidates: list[_Item] = Field(default_factory=list, max_length=10)
+    photo_analysis: Optional[dict[str, Any]] = Field(default=None, description="status of the optional photo AI step")
     is_demo: bool = True
     structure_source: Optional[str] = Field(default=None, max_length=40)
     parser_version: Optional[str] = Field(default=None, max_length=20)

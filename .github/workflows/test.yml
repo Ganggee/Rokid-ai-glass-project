@@ -9,17 +9,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # the schema-migration tests rebuild old databases from earlier commits
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install Tesseract (optional OCR tests)
-        run: sudo apt-get update && sudo apt-get install -y tesseract-ocr
+      - name: Install Tesseract + Korean pack, a Korean font, poppler (optional OCR tests run instead of skipping)
+        run: sudo apt-get update && sudo apt-get install -y tesseract-ocr tesseract-ocr-kor fonts-noto-cjk poppler-utils
       - name: Install dependencies
-        run: python -m pip install -r backend/requirements.txt ruff
+        run: python -m pip install -r backend/requirements.txt ruff pdf2image
       - name: Lint (pyflakes rules)
         run: ruff check backend scripts aiui-agent/tests
       - name: Unit + API E2E tests
-        run: python -m pytest -q
+        run: python -m pytest -q -rs  # -rs lists every skipped test with its reason
 
   aiui-agent:
     runs-on: ubuntu-latest

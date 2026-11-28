@@ -39,8 +39,8 @@ LOCATIONS = ("top-left", "top-center", "top-right", "center-left", "center", "ce
              "bottom-left", "bottom-center", "bottom-right")
 IMAGE_ISSUES = ("person_visible", "face_visible", "document_visible", "screen_visible", "not_a_meal",
                 "too_dark", "blurry", "partial_view")
-STATUSES = ("ok", "no_food", "invalid_json", "refused", "image_unsupported", "model_unavailable", "timeout",
-            "prompt_error", "provider_error", "disabled")
+STATUSES = ("ok", "no_food", "invalid_json", "refused", "image_unsupported", "model_unavailable", "auth_failed",
+            "timeout", "prompt_error", "provider_error", "disabled")
 DEVICE_ERRORS = ("MODEL_UNAVAILABLE", "IMAGE_UNSUPPORTED", "PROMPT_ERROR", "TIMEOUT", "INVALID_JSON", "REFUSED",
                  "CAMERA_CANCELLED", "UNKNOWN")
 NON_FOOD = {
@@ -370,7 +370,9 @@ def _classify_http(exc: urllib.error.HTTPError) -> str:
         body = ""
     if exc.code == 400 and ("image" in body or "vision" in body or "multimodal" in body):
         return "image_unsupported"
-    if exc.code in (401, 403, 404):
+    if exc.code in (401, 403):
+        return "auth_failed"  # wrong / expired key - not the same as 'no model'
+    if exc.code == 404:
         return "model_unavailable"
     if exc.code == 400:
         return "prompt_error"

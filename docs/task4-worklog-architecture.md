@@ -54,7 +54,12 @@ AI 결과 검사(`worklog_llm.ground`):
 - 형식: JPEG/PNG/WEBP만(바이트를 실제로 디코딩해 확인). 크기 `WORKLOG_MAX_PHOTO_MB`(10), 개수 `WORKLOG_MAX_PHOTOS`(3).
 - 같은 바이트 재업로드 → 새로 저장하지 않고 기존 사진 반환(`duplicate: true`).
 - `captured_at`(기기 시각, 기기가 보낸 그대로)과 `uploaded_at`(서버 시각)을 따로 저장. 위치는 수집하지 않음.
-- 사진으로 결함을 판정하지 않음. `visual_observation_candidates`는 비어 있음(사진 분석 미구현).
+- **사진 첨부 ≠ 사진 AI 분석.** 기본(`WORKLOG_VISION_PROVIDER=none`)은 첨부만 하며 HUD 확인 화면에 "사진 n 장 첨부 (AI 분석 안 함)"으로 표시.
+- 사진 AI 분석은 사람이 "사진 AI 분석 후 정리"를 누를 때만(`structure`의 `analyze_photos: true`) 실행. 공급자: `mock`(데모 고정 응답) 또는 `food_vision`(FOOD_VISION_* 키 재사용, NOT VERIFIED).
+- 결과는 `visual_observation_candidates`("[사진 1] 라벨: …", "제품명: …", "보이는 상태: …")에만 들어가고 음성 내용과 합치지 않음. 사람이 "관찰로" 옮긴 항목만 기록에 남고, 옮기지 않은 후보는 저장 시 버림. 사진 후보는 "완료/후속/불명확"으로 옮길 수 없음.
+- 원인·완료 여부·라벨에 없는 수치는 필터로 제거. 사람이 민감 표시한 사진(`privacy_flag`)은 보내지 않음. 모델이 사람·문서가 보인다고 하면 후보 없이 경고만.
+- 사진의 제품과 음성의 제품이 다르면 `photo_voice_mismatch` 경고(자동으로 바꾸지 않음). 분석 실패·미지원이어도 텍스트 일지는 그대로 저장 가능.
+- 사진으로 결함·고장 원인을 판정하지 않음.
 - 확정 기록의 사진도 "이 사진 제거"로 지울 수 있음(이력에 남음) — 얼굴·문서가 찍힌 경우.
 
 ## 5. 파일

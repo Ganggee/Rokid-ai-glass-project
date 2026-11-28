@@ -15,7 +15,7 @@ from ..errors import ApiError
 from . import food_vision as fv
 from . import nutrition_lookup
 
-FALLBACK_STATUSES = ("model_unavailable", "image_unsupported", "prompt_error", "timeout", "invalid_json", "refused",
+FALLBACK_STATUSES = ("model_unavailable", "auth_failed", "image_unsupported", "prompt_error", "timeout", "invalid_json", "refused",
                      "provider_error", "disabled")
 _DEVICE_TO_STATUS = {"MODEL_UNAVAILABLE": "model_unavailable", "IMAGE_UNSUPPORTED": "image_unsupported",
                      "PROMPT_ERROR": "prompt_error", "TIMEOUT": "timeout", "INVALID_JSON": "invalid_json",

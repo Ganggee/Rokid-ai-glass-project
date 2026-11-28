@@ -463,3 +463,139 @@ def test_purge_script_dry_run(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("UPLOAD_DIR", str(tmp_path / "u"))
     assert purge_worklogs.main([]) == 0
     assert '"dry_run": true' in capsys.readouterr().out
+
+
+# ------------------------------------------------------------------ pre-merge review WORKLOG-02: no inverted facts
+@pytest.mark.parametrize("text,obs,done,todo", [
+    ("패치 교체 안 했음", ["패치 교체 안 했음"], [], []),
+    ("패치 교체 못 했음", ["패치 교체 못 했음"], [], []),
+    ("패치 교체하지 못했음", ["패치 교체하지 못했음"], [], []),
+    ("패치 교체를 아직 안 했다", ["패치 교체를 아직 안 했다"], [], []),
+    ("패치 교체 미완료", ["패치 교체 미완료"], [], []),
+    ("교체 완료 안 됨", ["교체 완료 안 됨"], [], []),
+    ("설치 필요 없음", ["설치 필요 없음"], [], []),
+    ("패치 교체는 했으나 센서 교체 필요", [], ["패치 교체는 했으나"], ["센서 교체 필요"]),
+    ("패치 교체 필요", [], [], ["패치 교체 필요"]),
+    ("센서 3개 교체했음 그리고 2개 교체 필요", [], ["센서 3개 교체"], ["2개 교체 필요"]),
+])
+def test_not_done_is_never_recorded_as_done(text, obs, done, todo):
+    r = wp.structure(text, today=date(2026, 11, 29), work_date="2026-11-29")
+    assert (r["observations"], r["actions_completed"], r["follow_up_actions"]) == (obs, done, todo), r
+    if not done:
+        assert r["status"] != "조치 완료"
+    if obs and obs[0] != "설치 필요 없음":
+        assert r["status"] == "확인 필요"
+
+
+# ------------------------------------------------------------------ pre-merge review WORKLOG-01: attached != analysed
+PHOTO_REPLY = {"labels_seen": ["CareSens Air DEMO KIT", "LOT DEMO-01"], "product_names_seen": ["케어센스 에어"],
+               "visible_state": ["상자 열림", "센서 교체 완료됨", "고장 원인은 낙하"], "privacy_issue": False}
+
+
+def _with_photo(c, text=DEMO):
+    w = draft(c)["id"]
+    c.post(f"/api/v1/worklogs/{w}/photos", files={"file": ("a.jpg", jpeg(), "image/jpeg")})
+    if text:
+        say(c, w, text)
+    return w
+
+
+def test_voice_only_record(api):
+    c, s = api(worklog_vision_provider="mock", worklog_vision_mock_json=json.dumps(PHOTO_REPLY, ensure_ascii=False))
+    w = draft(c)["id"]
+    say(c, w)
+    pv = preview(c, w, analyze_photos=True)
+    assert pv["photo_analysis"]["status"] == "no_photos" and pv["visual_observation_candidates"] == []
+    assert confirm(c, w, pv).status_code == 200
+
+
+def test_photo_only_draft_cannot_be_confirmed_but_is_kept(api):
+    c, s = api()
+    w = _with_photo(c, text=None)
+    r = c.post(f"/api/v1/worklogs/{w}/structure", json={"analyze_photos": True})
+    assert r.status_code == 422 and r.json()["error"]["code"] == "TRANSCRIPT_REQUIRED"
+    assert c.get(f"/api/v1/worklogs/{w}").json()["photo_count"] == 1 and confirmed(c) == 0
+
+
+def test_photo_attached_but_ai_off_is_labelled_attached_only(api):
+    c, s = api()
+    w = _with_photo(c)
+    pv = preview(c, w)
+    assert pv["photo_analysis"] == {"status": "not_requested", "provider": "none", "photos_attached": 1,
+                                    "photos_analyzed": 0, "is_demo": False}
+    pv2 = preview(c, w, analyze_photos=True)
+    assert pv2["photo_analysis"]["status"] == "disabled" and pv2["visual_observation_candidates"] == []
+    assert any(x.startswith("photo_ai_off") for x in pv2["warnings"])
+    assert pv2["observations"] == ["케어센스 센서 2개 부족"]                 # text log unaffected
+    assert c.get("/api/v1/worklogs/capabilities").json()["photo_ai"]["available"] is False
+
+
+def test_voice_plus_photo_candidates_kept_apart_and_filtered(api):
+    c, s = api(worklog_vision_provider="mock", worklog_vision_mock_json=json.dumps(PHOTO_REPLY, ensure_ascii=False))
+    w = _with_photo(c)
+    pv = preview(c, w, analyze_photos=True)
+    vc = pv["visual_observation_candidates"]
+    assert pv["photo_analysis"]["status"] == "ok" and pv["photo_analysis"]["photos_analyzed"] == 1 and pv["is_demo"]
+    assert "[사진 1] 라벨: CareSens Air DEMO KIT" in vc and "[사진 1] 보이는 상태: 상자 열림" in vc
+    assert not any("완료" in x or "원인" in x for x in vc)                    # no completion / cause from a photo
+    assert pv["observations"] == ["케어센스 센서 2개 부족"]                    # voice facts unchanged, photo not merged
+    r = confirm(c, w, pv)
+    assert r.status_code == 200 and r.json()["structured"]["observations"] == ["케어센스 센서 2개 부족"]
+
+
+def test_photo_voice_mismatch_is_flagged(api):
+    reply = {"labels_seen": ["HiCardi DEMO"], "product_names_seen": ["하이카디"], "visible_state": []}
+    c, s = api(worklog_vision_provider="mock", worklog_vision_mock_json=json.dumps(reply, ensure_ascii=False))
+    w = _with_photo(c)
+    pv = preview(c, w, analyze_photos=True)
+    assert any(x.startswith("photo_voice_mismatch: photo shows 하이카디, description says 케어센스 에어") for x in pv["warnings"])
+    assert pv["product_candidates"] == ["케어센스 에어"]                       # never switched automatically
+
+
+@pytest.mark.parametrize("reply", ["not json", "[1, 2]"])
+def test_photo_analysis_failure_keeps_text_log(api, reply):
+    c, s = api(worklog_vision_provider="mock", worklog_vision_mock_json=reply)
+    w = _with_photo(c)
+    pv = preview(c, w, analyze_photos=True)
+    assert pv["photo_analysis"]["status"] == "failed" and pv["visual_observation_candidates"] == []
+    assert pv["observations"] == ["케어센스 센서 2개 부족"] and confirm(c, w, pv).status_code == 200
+
+
+def test_photo_candidate_confirmed_by_the_person_is_saved(api):
+    c, s = api(worklog_vision_provider="mock", worklog_vision_mock_json=json.dumps(PHOTO_REPLY, ensure_ascii=False))
+    w = _with_photo(c)
+    pv = preview(c, w, analyze_photos=True)
+    edited = {**pv, "observations": pv["observations"] + ["[사진 1] 보이는 상태: 상자 열림"],
+              "visual_observation_candidates": [x for x in pv["visual_observation_candidates"] if "상자 열림" not in x]}
+    r = confirm(c, w, edited).json()
+    assert "[사진 1] 보이는 상태: 상자 열림" in r["structured"]["observations"]
+    assert r["structured"]["visual_observation_candidates"] == []          # unaccepted candidates are not kept
+
+
+def test_photo_ai_setting_validation(tmp_path):
+    from backend.app.config import load_settings
+
+    with pytest.raises(RuntimeError):
+        load_settings(env_file=tmp_path / "n.env", api_token=TOKEN, worklog_vision_provider="gpt")
+
+
+def test_photo_marked_sensitive_is_not_sent(api):
+    c, s = api(worklog_vision_provider="mock", worklog_vision_mock_json=json.dumps(PHOTO_REPLY, ensure_ascii=False))
+    from backend.app.db import connect
+
+    w = _with_photo(c)
+    conn = connect(s.database_path)
+    conn.execute("UPDATE worklog_photos SET privacy_flag = 'user_flagged' WHERE worklog_id = ?", (w,))
+    conn.commit()
+    conn.close()
+    pa = preview(c, w, analyze_photos=True)
+    assert pa["photo_analysis"]["status"] == "skipped" and pa["photo_analysis"]["photos_analyzed"] == 0
+    assert pa["visual_observation_candidates"] == []
+
+
+def test_model_reported_person_in_photo_gives_no_candidates(api):
+    reply = {**PHOTO_REPLY, "privacy_issue": True}
+    c, s = api(worklog_vision_provider="mock", worklog_vision_mock_json=json.dumps(reply, ensure_ascii=False))
+    w = _with_photo(c)
+    pv = preview(c, w, analyze_photos=True)
+    assert pv["visual_observation_candidates"] == [] and any("privacy_issue" in x for x in pv["warnings"])

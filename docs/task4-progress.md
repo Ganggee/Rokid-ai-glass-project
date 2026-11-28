@@ -24,7 +24,17 @@
 - `node aiui-agent/tests/run-aiui-checks.mjs --aiui-repo /tmp/aiui-src/jsar --with-server` → **58/58** (+8 TASK4; 공식 validator가 새 페이지 포함 통과)
 - 기존 재고·식사 분석·식사 일지·기기 점검 페이지와 서비스 파일 변경 없음 (`git diff 976e434 -- aiui-agent/pages/{inventory,meal,diary,diag}` 비어 있음)
 
+## 병합 전 최종 재점검 (pre-merge review)
+| ID | 문제 (재현 테스트로 확인) | 수정 | 테스트 |
+|---|---|---|---|
+| WORKLOG-02 | "센서 교체 안 했음", "점검 미완료", "완료 안 됨"이 **완료**로, "교체 필요 없음"이 **후속 조치**로 저장됨 | `NOT_DONE`/`NO_NEED` 절 판정(관찰로 원문 그대로, 상태 "확인 필요"), "했으나/했지만" 대조절 분리. HUD `statusOf`도 같은 규칙 | `test_not_done_is_never_recorded_as_done` (10건) |
+| WORKLOG-01 | 사진 "첨부"와 "AI 분석"이 화면에서 구분되지 않음, 후보 경로 없음 | 선택형 `worklog_vision`(none/mock/food_vision), 명시 요청 시만, 후보는 별도 목록·관찰로만 이동·미이동 후보는 저장 시 버림, 원인/완료 표현 필터, 민감 사진 제외, 불일치 경고 | 음성만 / 사진만 / 음성+사진 / 불일치 / 미지원 / 실패 / 사용자 수정 후 저장 / 민감 사진 / 모델 privacy 신호 + AIUI 2건 |
+
+- `python3 -m pytest backend/tests -q` → **340 passed** (이 브랜치)
+- AIUI harness → **60/60**
+
 ## 미검증 (NOT VERIFIED)
+- 사진 AI 실제 공급자(`WORKLOG_VISION_PROVIDER=food_vision`) 호출 — mock만 시험
 - RV101: 카메라 연속 촬영, 한국어 STT 결과, textarea 입력 수단, HUD 한글·줄 넘침·포커스·뒤로 키, TTS 한국어 — `docs/task4-device-checklist.md` W1–W20
 - 외부 AI 정리 공급자(anthropic / openai_compatible) 실제 호출, 기기 LanguageModel 정리(`device_llm`)
 - 관리자 화면 실제 브라우저 조작, PDF 한글 렌더링 육안 확인(파일 생성만 테스트)

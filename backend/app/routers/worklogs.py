@@ -37,7 +37,10 @@ def _check_date(d: Optional[str], settings: Settings) -> None:
 @router.get("/capabilities")
 def capabilities(settings: Settings = Depends(get_settings)):
     """What the server can do: rules structuring (always), optional AI provider, limits, retention."""
-    return {"rules": True, "llm": worklog_llm.status(settings), "max_photos": settings.worklog_max_photos,
+    from ..services import worklog_vision
+
+    return {"rules": True, "llm": worklog_llm.status(settings), "photo_ai": worklog_vision.status(settings),
+            "max_photos": settings.worklog_max_photos,
             "max_photo_mb": settings.worklog_max_photo_bytes // (1024 * 1024),
             "retention": {"photo_days": settings.worklog_photo_retention_days,
                           "draft_ttl_hours": settings.worklog_draft_ttl_hours,
@@ -137,7 +140,8 @@ def transcribe_text(wid: str, body: TranscriptIn, conn=Depends(get_conn)):
 def structure(wid: str, body: StructureIn = Body(default=StructureIn()), settings: Settings = Depends(get_settings),
               conn=Depends(get_conn)):
     """Preview only (not saved as a work log): observations / completed / follow-up / unclear, uncertain fields."""
-    return svc.structure_preview(conn, settings, wid, mode=body.mode, llm_text=body.llm_text)
+    return svc.structure_preview(conn, settings, wid, mode=body.mode, llm_text=body.llm_text,
+                                 analyze_photos=body.analyze_photos)
 
 
 @router.post("/{wid}/confirm")
