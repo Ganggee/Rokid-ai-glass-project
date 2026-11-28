@@ -70,6 +70,14 @@ AIUI 검사는 공식 저장소의 `bench/src/validator.js`(정적 규칙)와 `b
 - Baseline 0(수동 영역) → Baseline 1(OpenCV 자동 정렬·마스크) → 선택 모델 플러그인(SAM 2, 미설치 시 폴백).
 - 하이카디·케어센스·닥터눈 의료데이터 API/EMR 연동은 범위 밖.
 
+## 과업 4: 현장 음성·사진 업무일지 (브랜치 `feature/task4-field-worklog`)
+- 안경: 홈 → 현장 업무일지 → 새 기록 → 사진(최대 3장) / 음성 설명 / 텍스트 → 템플릿 정리(AI 없이) 또는 AI 정리(설정 시) →
+  관찰·완료·후속·완료 여부 확인 필요를 한 단계씩 확인·수정 → 저장. 저장 전에는 기록이 아니며, 응답이 없으면 "저장 여부 미확인"으로 표시.
+- PC: `/admin/worklogs`(검색·수정 이력·삭제·PC 입력·CSV/Excel/ZIP/PDF). API: [docs/api.md](docs/api.md) "Field work log".
+- 설정 `WORKLOG_*`(.env.example), 보관: 초안 24시간·사진 14일·삭제 7일, `python scripts/purge_worklogs.py --apply`.
+- 문서: [구조](docs/task4-worklog-architecture.md) · [데이터 정책](docs/task4-data-policy.md) · [실기기 체크리스트](docs/task4-device-checklist.md) · [진행](docs/task4-progress.md).
+  RV101 실기기 동작은 **NOT VERIFIED**.
+
 ## GitHub
 이 저장소는 로컬 Git으로 만들어졌습니다. 작업 세션에서 GitHub 인증이 없어 원격 생성/push는 하지 않았습니다. 직접 올리려면:
 ```powershell

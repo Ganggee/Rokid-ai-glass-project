@@ -15,8 +15,22 @@
 | P0 | 미리보기 ≠ 확정, confirm 멱등(연타·재전송 1건), 취소 시 0건, 수정 이력·버전 충돌, 소프트/하드 삭제, 보관 정책(초안 만료·사진 14일·삭제 7일) | 완료 | 5d179f3 | BACKEND PASS |
 | P1 | CSV(UTF-8 BOM, 수식 주입 차단) / XLSX / ZIP(사진 포함 선택) / PDF(reportlab 있을 때) | 완료 | 5d179f3 | BACKEND PASS |
 | P2 | 선택 AI 정리(mock / anthropic / openai_compatible / 기기 LanguageModel 응답): 엄격 스키마 + 근거 검사(말하지 않은 숫자·항목 제거, '필요'는 완료로 못 씀) + 규칙 폴백 | 완료(실제 공급자 NOT VERIFIED) | 5d179f3 | BACKEND PASS |
-| P1 | AIUI 업무일지 화면 + 홈 메뉴 + 클라이언트 | 진행 예정 | | |
-| P2 | PC 관리자 화면 /admin/worklogs, 음성 읽어주기, 복구 UX | 진행 예정 | | |
+| P1 | AIUI 업무일지 화면(사진·음성·텍스트·단계별 확인·항목 이동·저장·목록·상세) + 홈 메뉴 + 기기 저널(응답 유실·오프라인 복구) | 완료 | 2796fe8 | AIUI HARNESS PASS (TASK4 ×8, 변이 검사) · 화면·STT·카메라 RV101 **NOT VERIFIED** |
+| P2 | PC 관리자 화면 /admin/worklogs(검색·수정 이력·삭제·사진 제거·PC 입력·내보내기·보관 정책), 요약 읽어주기(speakText), purge 스크립트 | 완료 | ece5e8f | BACKEND PASS(HTML에 데이터 없음, API 인증, 로그에 본문 없음) · 관리자 화면 브라우저 조작 **NOT VERIFIED**(JS 문법 검사만) |
+| P3 | 사진 기반 제품 후보, 다른 과업과 자동 연결 | 미착수 (선택 범위) | | |
+
+## 작업 후 (새로 실행한 결과)
+- `python3 -m pytest backend/tests -q` → **319 passed** (+28 Task 4)
+- `node aiui-agent/tests/run-aiui-checks.mjs --aiui-repo /tmp/aiui-src/jsar --with-server` → **58/58** (+8 TASK4; 공식 validator가 새 페이지 포함 통과)
+- 기존 재고·식사 분석·식사 일지·기기 점검 페이지와 서비스 파일 변경 없음 (`git diff 976e434 -- aiui-agent/pages/{inventory,meal,diary,diag}` 비어 있음)
+
+## 미검증 (NOT VERIFIED)
+- RV101: 카메라 연속 촬영, 한국어 STT 결과, textarea 입력 수단, HUD 한글·줄 넘침·포커스·뒤로 키, TTS 한국어 — `docs/task4-device-checklist.md` W1–W20
+- 외부 AI 정리 공급자(anthropic / openai_compatible) 실제 호출, 기기 LanguageModel 정리(`device_llm`)
+- 관리자 화면 실제 브라우저 조작, PDF 한글 렌더링 육안 확인(파일 생성만 테스트)
+
+## 실기기 결과
+(아직 없음)
 
 ## 다음 세션에서 이어가기
 ```bash
