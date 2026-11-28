@@ -87,6 +87,8 @@ class Settings:
     worklog_llm_api_url: str = ""
     worklog_llm_timeout_seconds: float = 20.0
     worklog_llm_mock_json: str = ""
+    worklog_vision_provider: str = "none"   # none | mock | food_vision (WORKLOG-01, explicit request only)
+    worklog_vision_mock_json: str = ""
 
 
 def load_settings(env_file: Path | None = None, **overrides) -> Settings:
@@ -140,6 +142,8 @@ def load_settings(env_file: Path | None = None, **overrides) -> Settings:
         worklog_llm_api_url=env.get("WORKLOG_LLM_API_URL", ""),
         worklog_llm_timeout_seconds=float(env.get("WORKLOG_LLM_TIMEOUT_SECONDS", "20") or 20),
         worklog_llm_mock_json=env.get("WORKLOG_LLM_MOCK_JSON", ""),
+        worklog_vision_provider=env.get("WORKLOG_VISION_PROVIDER", "none").strip().lower() or "none",
+        worklog_vision_mock_json=env.get("WORKLOG_VISION_MOCK_JSON", ""),
     )
     values.update(overrides)
     for key in ("database_path", "upload_dir"):
@@ -161,6 +165,8 @@ def load_settings(env_file: Path | None = None, **overrides) -> Settings:
         raise RuntimeError("WORKLOG_LLM_PROVIDER must be none | mock | anthropic | openai_compatible")
     if values["worklog_llm_provider"] == "openai_compatible" and not values["worklog_llm_api_url"]:
         raise RuntimeError("WORKLOG_LLM_API_URL is required for WORKLOG_LLM_PROVIDER=openai_compatible")
+    if values["worklog_vision_provider"] not in ("none", "mock", "food_vision"):
+        raise RuntimeError("WORKLOG_VISION_PROVIDER must be none | mock | food_vision")
     if not 1 <= int(values["worklog_max_photos"]) <= 10:
         raise RuntimeError("WORKLOG_MAX_PHOTOS must be 1..10")
     if not 256 <= int(values["food_vision_image_max_side"]) <= 2048:

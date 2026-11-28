@@ -25,9 +25,13 @@ _ONES = "하나|한|둘|두|셋|세|석|넷|네|넉|다섯|여섯|일곱|여덟|
 _NUM_RE = re.compile(r"(?<![가-힣0-9])(?:(열|스물|스무|서른|마흔|쉰)\s*(" + _ONES + r")?|(" + _ONES + r"))"
                      r"\s*(" + "|".join(_COUNTERS) + r")(?![가-힣])")
 
+# pre-merge review WORKLOG-02: "교체 안 했음" / "미완료" / "필요 없음" were recorded as done / follow-up
+NOT_DONE = re.compile(r"(안\s*(했|함|됨|됐|해|된)|못\s*(했|함|해|됨)|(하|되)지\s*(않|못)|않았|못했|미완료|미완|미실시|미조치|"
+                      r"완료\s*(안|못|되지)|아직\s*안)")
+NO_NEED = re.compile(r"필요\s*(없|X|x\b|하지\s*않)")
 FUTURE = ("필요", "예정", "해야", "할 것", "할것", "하겠", "할게", "할께", "요청", "내일", "모레", "다음 주", "다음주",
           "다음에", "추후", "나중에", "준비할", "보충할", "주문할", "바람", "요망", "부탁", "해 주세요", "해주세요")
-COMPLETED = re.compile(r"(했음|했다|했습니다|했어요|했고|했으며|했어|됐음|됐다|되었음|되었습니다|완료|마쳤|끝냈|끝났|"
+COMPLETED = re.compile(r"(했음|했다|했습니다|했어요|했고|했으며|했으나|했지만|했는데|했어|됐음|됐다|되었음|되었습니다|완료|마쳤|끝냈|끝났|"
                        r"(?:교체|보충|수리|세척|충전|설치|회수|전달|정리|반납|폐기|소독|조치|교환|부착|연결|업데이트|포장|발송|"
                        r"청소|준비|주문)함)")
 ACTION_STEMS = ("교체", "보충", "수리", "세척", "충전", "설치", "회수", "전달", "정리", "반납", "폐기", "소독", "조치", "교환",
@@ -69,6 +73,7 @@ def _split(text: str) -> list[str]:
     t = re.sub(r"(\S+?)하고\s+", lambda m: m.group(0).rstrip() + "\n" if m.group(1) in PREDICATE_HAGO else m.group(0), t)
     t = re.sub(r"(\S+?)이고\s+", lambda m: m.group(0).rstrip() + "\n" if m.group(1) in PREDICATE_HAGO else m.group(0), t)
     t = re.sub(r"\s*그리고\s+", "\n", t)
+    t = re.sub(r"(\S+(?:했으나|했지만|했는데|으나|지만))\s+", r"\1\n", t)  # contrast: "교체는 했으나 / 센서 교체 필요"
     parts = re.split(r"[.!?;\n,、]+", t)
     return [p.strip() for p in parts if p and p.strip()]
 
@@ -79,6 +84,8 @@ _TRAIL = re.compile(r"(했습니다|했어요|했음|했다|했고|했으며|했
 
 def _clean(clause: str) -> str:
     c = clause.strip()
+    if NOT_DONE.search(c) or NO_NEED.search(c):  # keep the negating ending verbatim ("안 했음", "필요 없음")
+        return re.sub(r"\s+", " ", c).strip()
     for _ in range(2):
         m = _TRAIL.search(c)
         if not m:
@@ -98,6 +105,8 @@ def _clean(clause: str) -> str:
 
 def classify(clause: str) -> str:
     """'follow_up' | 'completed' | 'unclear' | 'context' | 'observation'."""
+    if NOT_DONE.search(clause) or NO_NEED.search(clause):
+        return "observation"  # a stated fact ("not replaced", "not needed") - never done, never a to-do
     if any(k in clause for k in FUTURE):
         return "follow_up"
     has_action = any(a in clause for a in ACTION_STEMS)
@@ -172,7 +181,7 @@ def structure(transcript: str, *, today: date, conn: sqlite3.Connection | None =
         if d is not None:
             wd, wds = d.isoformat(), "transcript"
     obs, done, todo, unclear = buckets["observation"], buckets["completed"], buckets["follow_up"], buckets["unclear"]
-    problem = any(PROBLEM_RE.search(o) for o in obs)
+    problem = any(PROBLEM_RE.search(o) or NOT_DONE.search(o) for o in obs)  # "not replaced" needs a check too
     if todo or unclear or problem:
         status = "확인 필요"
     elif done:

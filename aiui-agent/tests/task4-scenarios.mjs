@@ -194,7 +194,67 @@ export async function task4Scenarios(ctx) {
       assert(p.data().photoCount === 3 && /최대|Max/.test(p.data().message), 'max photos: ' + p.data().photoCount + ' ' + p.data().message);
       await p.call('discard');
     });
+
+    await check('TASK4 photo attached but photo AI off: review says "attached (not analysed by AI)", no photo-AI button', async () => {
+      const rt = makeRuntime({ photo, speechEnabled: true, speech: [DEMO] });
+      const p = await openPage(ws, WL, rt);
+      await p.call('newLog');
+      await p.call('takePhoto');
+      await p.call('voice');
+      await p.call('useHeard');
+      assert(p.data().photoAiAvailable === false, 'photo AI reported unavailable');
+      await p.call('tidy');
+      const info = p.data().step.lines.join(' | ');
+      assert(/사진 1 장 첨부 \(AI 분석 안 함\)|Photos 1 attached \(not analysed by AI\)/.test(info), 'info line: ' + info);
+      assert(!p.data().step.lines.some((l) => /사진 AI 분석 1|Photo AI analysed/.test(l)), 'never shown as analysed');
+      await p.call('discard');
+    });
   } finally {
     await be.stop();
+  }
+
+  // photo AI (mock provider): candidates stay apart; only "observation" or "delete" are allowed; saved only after moving
+  const vdir = fs.mkdtempSync(path.join(os.tmpdir(), 'task4-vision-'));
+  const reply = JSON.stringify({ labels_seen: ['CareSens Air DEMO KIT'], product_names_seen: ['케어센스 에어'],
+    visible_state: ['상자 열림', '센서 교체 완료됨'] });
+  const vbe = new Backend(vdir, { WORKLOG_VISION_PROVIDER: 'mock', WORKLOG_VISION_MOCK_JSON: reply });
+  vbe.seed();
+  await vbe.start();
+  try {
+    const vws = prepareWorkspace(vbe.base, TOKEN);
+    await check('TASK4 photo AI (mock): candidates step -> no "done" move -> move to observation -> save keeps only the moved one', async () => {
+      const rt = makeRuntime({ photo, speechEnabled: true, speech: [DEMO] });
+      const p = await openPage(vws, WL, rt);
+      await p.call('newLog');
+      await p.call('takePhoto');
+      await p.call('voice');
+      await p.call('useHeard');
+      assert(p.data().photoAiAvailable === true, 'photo AI available');
+      await p.call('tidyPhotoAi');
+      let d = p.data();
+      assert(d.view === 'review' && d.stepCount === 4, 'info/obs/follow-up/photo candidates, got ' + d.stepCount);
+      assert(d.step.lines.some((l) => /사진 AI 분석 1\/1 \(데모\)|Photo AI analysed 1\/1 \(demo\)/.test(l)), 'analysed line: ' + d.step.lines.join(' | '));
+      for (let i = 0; i < 3; i++) await p.call('nextStep');
+      d = p.data();
+      assert(d.step.key === 'visual_observation_candidates', 'photo step: ' + d.step.key);
+      const texts = d.step.items.map((x) => x.text);
+      assert(texts.indexOf('[사진 1] 보이는 상태: 상자 열림') >= 0 && !texts.some((x) => /완료/.test(x)), 'candidates: ' + texts.join(' | '));
+      const box = d.step.items.find((x) => /상자 열림/.test(x.text));
+      await p.call('openItem', { id: box.id });
+      assert(p.data().view === 'item' && p.data().itemFromPhoto === true, 'photo item view');
+      await p.call('moveTo', { to: 'actions_completed' });
+      assert(p.data().view === 'item', 'a photo cannot become a completed action');
+      await p.call('moveTo', { to: 'observations' });
+      await walkToSave(p);
+      await p.call('save');
+      assert(p.data().view === 'saved', 'saved');
+      const list = await vbe.api('/api/v1/worklogs');
+      const rec = await vbe.api('/api/v1/worklogs/' + list.items[0].id);
+      const obs = rec.structured.observations;
+      assert(obs.indexOf('[사진 1] 보이는 상태: 상자 열림') >= 0 && obs.indexOf('케어센스 센서 2개 부족') >= 0, 'obs: ' + obs.join(' | '));
+      assert(rec.structured.visual_observation_candidates.length === 0, 'unmoved candidates not kept');
+    });
+  } finally {
+    await vbe.stop();
   }
 }

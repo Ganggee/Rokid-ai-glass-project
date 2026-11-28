@@ -12,7 +12,7 @@ import { capturePhoto, recognizeOnce, speakText, speechAvailable } from '../../l
 import { strings } from '../../lib/i18n.js';
 import { newIdempotencyKey } from '../../lib/ids.js';
 import {
-  clearJournal, listLine, loadJournal, moveItem, newJournal, reviewSteps, saveJournal, worklogClient,
+  clearJournal, listLine, loadJournal, moveItem, newJournal, PHOTO_CAT, photoLineOf, reviewSteps, saveJournal, worklogClient,
 } from '../../lib/worklog-client.js';
 
 const MOVE_TARGETS = ['observations', 'actions_completed', 'follow_up_actions', 'actions_unclear'];
@@ -35,6 +35,8 @@ export default {
     heardText: '',
     draftText: '',
     aiAvailable: false,
+    photoAiAvailable: false,
+    itemFromPhoto: false,
     stepIndex: 0,
     stepCount: 0,
     step: null,
@@ -65,7 +67,10 @@ export default {
   async onShow() {
     if (!isServerConfigured()) { this.setData({ view: 'noserver' }); return; }
     const cap = await worklogClient.capabilities();
-    if (cap.ok) this.setData({ aiAvailable: Boolean(cap.data.llm && cap.data.llm.available), maxPhotos: cap.data.max_photos || 3 });
+    if (cap.ok) {
+      this.setData({ aiAvailable: Boolean(cap.data.llm && cap.data.llm.available), maxPhotos: cap.data.max_photos || 3,
+        photoAiAvailable: Boolean(cap.data.photo_ai && cap.data.photo_ai.available) });
+    }
     if (this.journal) return;
     const j = loadJournal();
     if (j) return this.recover(j);
@@ -241,18 +246,21 @@ export default {
   // ---------------------------------------------------------------- draft preview + review (nothing saved yet)
   tidy() { return this.structure('rules'); },
   tidyAi() { return this.structure('llm'); },
+  tidyPhotoAi() { return this.structure('rules', true); },  // explicit request: photos are sent for AI analysis only here
 
-  async structure(mode) {
+  async structure(mode, analyzePhotos) {
     const { t } = this.data;
     if (this.busy) return;
     if (!this.data.transcript) { this.setData({ message: t.wlNoText }); return; }
     this.busy = true;
     this.setData({ view: 'busy', busyText: t.loading });
-    const r = await worklogClient.structure(this.journal.draftId, mode);
+    const r = await worklogClient.structure(this.journal.draftId, mode, analyzePhotos);
     this.busy = false;
     if (!r.ok) { this.setData({ view: 'compose', busyText: '', message: describeError(r, t) }); return; }
     this.structured = r.data.preview;
-    const aiNote = mode === 'llm' && this.structured.structure_source === 'rules' ? t.wlAiOff : '';
+    const pa = this.structured.photo_analysis || {};
+    const aiNote = (mode === 'llm' && this.structured.structure_source === 'rules') ? t.wlAiOff
+      : (analyzePhotos && pa.status !== 'ok') ? photoLineOf(this.structured, t) : '';
     this.showStep(0, aiNote || t.wlPreview);
   },
 
@@ -277,7 +285,7 @@ export default {
     const it = (this.data.step.items || []).find((x) => x.id === id);
     if (!it) return;
     this.item = it;
-    this.setData({ view: 'item', itemText: it.text });
+    this.setData({ view: 'item', itemText: it.text, itemFromPhoto: it.cat === PHOTO_CAT });
   },
 
   moveTo(event) {
@@ -286,6 +294,7 @@ export default {
     if (!this.item) return;
     const target = to === 'delete' ? null : to;
     if (target !== null && MOVE_TARGETS.indexOf(target) < 0) return;
+    if (this.item.cat === PHOTO_CAT && target !== null && target !== 'observations') return;
     this.structured = moveItem(this.structured, this.item.cat, this.item.index, target);
     const keys = reviewSteps(this.structured, this.data.t).map((s) => s.key);
     const back = keys.indexOf(this.data.step.key);
@@ -439,6 +448,7 @@ export default {
         <button class="act" bindtap="openText">{{t.wlText}}</button>
         <button class="act" ink:if="{{transcript}}" bindtap="tidy">{{t.wlTidy}}</button>
         <button class="act" ink:if="{{transcript && aiAvailable}}" bindtap="tidyAi">{{t.wlTidyAi}}</button>
+        <button class="act" ink:if="{{transcript && photoCount > 0 && photoAiAvailable}}" bindtap="tidyPhotoAi">{{t.wlTidyPhotoAi}}</button>
         <button class="act" bindtap="uploadLast" ink:if="{{uploadFailed}}">{{t.wlRetryUpload}}</button>
         <button class="act" bindtap="discard">{{t.wlDiscard}}</button>
       </view>
@@ -480,16 +490,16 @@ export default {
       <text class="name">{{itemText}}</text>
       <view class="actions">
         <button class="act" data-to="observations" bindtap="moveTo">{{t.wlToObs}}</button>
-        <button class="act" data-to="actions_completed" bindtap="moveTo">{{t.wlToDone}}</button>
-        <button class="act" data-to="follow_up_actions" bindtap="moveTo">{{t.wlToTodo}}</button>
-        <button class="act" data-to="actions_unclear" bindtap="moveTo">{{t.wlToUnclear}}</button>
+        <button class="act" ink:if="{{!itemFromPhoto}}" data-to="actions_completed" bindtap="moveTo">{{t.wlToDone}}</button>
+        <button class="act" ink:if="{{!itemFromPhoto}}" data-to="follow_up_actions" bindtap="moveTo">{{t.wlToTodo}}</button>
+        <button class="act" ink:if="{{!itemFromPhoto}}" data-to="actions_unclear" bindtap="moveTo">{{t.wlToUnclear}}</button>
         <button class="act" data-to="delete" bindtap="moveTo">{{t.wlDelete}}</button>
       </view>
     </view>
 
     <view class="body" ink:elif="{{view === 'saveq'}}">
       <text class="name">{{t.wlSaveQ}}</text>
-      <text class="line">{{t.wlPhotos}} {{photoCount}} · {{t.wlDraft}}</text>
+      <text class="line">{{t.wlPhotos}} {{photoCount}} {{t.wlAttached}} · {{t.wlDraft}}</text>
       <view class="actions">
         <button class="act primary" bindtap="save">{{t.wlSave}}</button>
         <button class="act" bindtap="keepEditing">{{t.wlKeepEditing}}</button>

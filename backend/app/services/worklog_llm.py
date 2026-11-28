@@ -182,7 +182,7 @@ def ground(draft: LlmDraft, transcript: str, base: dict[str, Any], user_products
 
 
 def _status(r: dict[str, Any]) -> str:
-    problem = any(wp.PROBLEM_RE.search(o) for o in r["observations"])
+    problem = any(wp.PROBLEM_RE.search(o) or wp.NOT_DONE.search(o) for o in r["observations"])
     if r["follow_up_actions"] or r["actions_unclear"] or problem:
         return "확인 필요"
     if r["actions_completed"]:
