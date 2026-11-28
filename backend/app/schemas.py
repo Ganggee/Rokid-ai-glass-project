@@ -1,7 +1,7 @@
 """Pydantic request/response models (OpenAPI is served at /docs)."""
 from __future__ import annotations
 
-from typing import Any, Literal, Optional
+from typing import Annotated, Any, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -204,3 +204,125 @@ class NutritionRef(BaseModel):
     source: str
     source_detail: Optional[str] = None
     is_demo: bool
+
+
+# ---------------------------------------------------------------- Task 4: field work log
+_DATE = r"^\d{4}-\d{2}-\d{2}$"
+_KEY = r"^[A-Za-z0-9_.:\-]+$"
+WorkStatus = Literal["정상", "조치 완료", "확인 필요", "기록"]
+_Item = Annotated[str, Field(max_length=200)]
+_Short = Annotated[str, Field(max_length=60)]
+
+
+class WorklogCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    client_draft_id: Optional[str] = Field(default=None, min_length=8, max_length=64, pattern=_KEY,
+                                           description="same id on a retry -> the same draft (no duplicates)")
+    work_date: Optional[str] = Field(default=None, pattern=_DATE, description="omit = today in APP_TIMEZONE")
+    location_text: Optional[str] = Field(default=None, max_length=100, description="virtual / de-identified place only")
+    assignee_text: Optional[str] = Field(default=None, max_length=60, description="pseudonym or role, not a real name")
+    products_text: Optional[str] = Field(default=None, max_length=200)
+
+
+class WorklogDraftUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    work_date: Optional[str] = Field(default=None, pattern=_DATE)
+    location_text: Optional[str] = Field(default=None, max_length=100)
+    assignee_text: Optional[str] = Field(default=None, max_length=60)
+    products_text: Optional[str] = Field(default=None, max_length=200)
+
+
+class TranscriptIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    raw_transcript: str = Field(max_length=2000, description="exactly what STT returned (or what was typed first)")
+    edited_transcript: Optional[str] = Field(default=None, max_length=2000, description="after the person's corrections")
+    transcription_method: Literal["device_stt", "typed_hud", "typed_admin"]
+
+
+class StructureIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    mode: Literal["rules", "llm", "auto", "device_llm"] = Field(
+        default="rules", description="rules = no AI; llm/auto = server WORKLOG_LLM_PROVIDER (falls back to rules); "
+        "device_llm = the glasses send their LanguageModel reply in llm_text (validated the same way)")
+    llm_text: Optional[str] = Field(default=None, max_length=8000)
+
+
+class WorklogStructured(BaseModel):
+    """What the person confirmed on the HUD / admin page. Unknown fields are rejected."""
+    model_config = ConfigDict(extra="forbid")
+
+    work_date: str = Field(pattern=_DATE)
+    work_date_source: Optional[str] = Field(default=None, max_length=20)
+    work_type: str = Field(min_length=1, max_length=60)
+    work_type_source: Optional[str] = Field(default=None, max_length=60)
+    product_candidates: list[_Short] = Field(default_factory=list, max_length=10)
+    product_ids: list[_Short] = Field(default_factory=list, max_length=10)
+    location: Optional[str] = Field(default=None, max_length=100)
+    assignee: Optional[str] = Field(default=None, max_length=60)
+    context: list[_Item] = Field(default_factory=list, max_length=20)
+    observations: list[_Item] = Field(default_factory=list, max_length=20)
+    actions_completed: list[_Item] = Field(default_factory=list, max_length=20)
+    follow_up_actions: list[_Item] = Field(default_factory=list, max_length=20)
+    actions_unclear: list[_Item] = Field(default_factory=list, max_length=20)
+    status: WorkStatus
+    summary: str = Field(max_length=1000)
+    uncertain_fields: list[_Short] = Field(default_factory=list, max_length=10)
+    photo_ids: list[_Short] = Field(default_factory=list, max_length=10)
+    visual_observation_candidates: list[_Item] = Field(default_factory=list, max_length=10)
+    is_demo: bool = True
+    structure_source: Optional[str] = Field(default=None, max_length=40)
+    parser_version: Optional[str] = Field(default=None, max_length=20)
+    warnings: list[_Item] = Field(default_factory=list, max_length=50)
+
+
+class WorklogStructuredPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    work_date: Optional[str] = Field(default=None, pattern=_DATE)
+    work_type: Optional[str] = Field(default=None, min_length=1, max_length=60)
+    product_candidates: Optional[list[_Short]] = Field(default=None, max_length=10)
+    location: Optional[str] = Field(default=None, max_length=100)
+    assignee: Optional[str] = Field(default=None, max_length=60)
+    observations: Optional[list[_Item]] = Field(default=None, max_length=20)
+    actions_completed: Optional[list[_Item]] = Field(default=None, max_length=20)
+    follow_up_actions: Optional[list[_Item]] = Field(default=None, max_length=20)
+    actions_unclear: Optional[list[_Item]] = Field(default=None, max_length=20)
+    status: Optional[WorkStatus] = None
+    summary: Optional[str] = Field(default=None, max_length=1000)
+
+
+class WorklogConfirm(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    idempotency_key: str = Field(min_length=8, max_length=128, pattern=_KEY)
+    confirmed: bool
+    structured: WorklogStructured
+
+
+class WorklogPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    base_version: int = Field(ge=1)
+    confirmed: bool
+    changes: WorklogStructuredPatch = Field(default_factory=WorklogStructuredPatch)
+    edited_transcript: Optional[str] = Field(default=None, max_length=2000)
+    note: Optional[str] = Field(default=None, max_length=200)
+
+
+class WorklogDelete(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    confirmed: bool
+    hard: bool = Field(default=False, description="true = remove row, history and photos now (default: soft delete)")
+    reason: Optional[str] = Field(default=None, max_length=200)
+
+
+class WorklogPhotoRemove(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    confirmed: bool = False
+    reason: Optional[str] = Field(default=None, max_length=200)

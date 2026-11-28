@@ -5,7 +5,7 @@ Schema changes are additive: each statement is idempotent so `init_db` can run
 on every start without losing data.
 """
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_meta (
@@ -270,6 +270,70 @@ CREATE TABLE IF NOT EXISTS meal_recognitions (
     created_at  TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_meal_recognitions_session ON meal_recognitions(session_id, created_at);
+
+-- Task 4 (v5): field voice & photo work log. Separate tables and photo folder (UPLOAD_DIR/worklogs/) from meals.
+-- status: draft (not a record yet; expires) -> confirmed (the record) -> deleted (hidden, purged later).
+CREATE TABLE IF NOT EXISTS worklogs (
+    id                   TEXT PRIMARY KEY,
+    status               TEXT NOT NULL CHECK (status IN ('draft', 'confirmed', 'deleted')),
+    version              INTEGER NOT NULL DEFAULT 0,
+    client_draft_id      TEXT UNIQUE,         -- create idempotency (retry after a lost response)
+    author_id            TEXT NOT NULL,       -- pseudonymous PoC user id, not a name
+    work_date            TEXT NOT NULL,       -- YYYY-MM-DD (Asia/Seoul by default)
+    work_date_source     TEXT NOT NULL,       -- server_default | user | transcript
+    timezone             TEXT NOT NULL,
+    location_text        TEXT,
+    assignee_text        TEXT,
+    products_text        TEXT,
+    raw_transcript       TEXT,                -- exactly what STT / the person typed first
+    edited_transcript    TEXT,                -- after the person's corrections
+    transcription_method TEXT,                -- device_stt | typed_hud | typed_admin
+    preview_json         TEXT,                -- last structure preview (draft recovery), not the record
+    structured_json      TEXT,                -- confirmed content
+    structure_source     TEXT,                -- rules | llm:<provider> | device_llm | user_edited
+    work_type            TEXT,
+    products_json        TEXT,
+    confirm_key          TEXT UNIQUE,         -- confirm idempotency
+    confirm_fingerprint  TEXT,
+    is_demo              INTEGER NOT NULL DEFAULT 1,
+    created_at           TEXT NOT NULL,
+    updated_at           TEXT NOT NULL,
+    confirmed_at         TEXT,
+    deleted_at           TEXT,
+    draft_expires_at     TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_worklogs_status_date ON worklogs(status, work_date);
+
+CREATE TABLE IF NOT EXISTS worklog_photos (
+    id          TEXT PRIMARY KEY,
+    worklog_id  TEXT NOT NULL REFERENCES worklogs(id) ON DELETE CASCADE,
+    position    INTEGER NOT NULL,
+    file_path   TEXT,                         -- NULL after retention purge (metadata kept)
+    mime_type   TEXT NOT NULL,
+    width       INTEGER NOT NULL,
+    height      INTEGER NOT NULL,
+    size_bytes  INTEGER NOT NULL,
+    raw_sha256  TEXT NOT NULL,                -- duplicate check on the uploaded bytes
+    sha256      TEXT NOT NULL,                -- stored (re-encoded, metadata-free) file
+    source      TEXT NOT NULL,                -- glasses | admin
+    captured_at TEXT,                         -- client clock, as sent; never guessed from upload time
+    uploaded_at TEXT NOT NULL,
+    privacy_flag TEXT,                        -- user_flagged when the person marked it sensitive
+    purged_at   TEXT,
+    UNIQUE (worklog_id, raw_sha256)
+);
+
+-- Append-only change history (confirm / patch / photo removal / delete)
+CREATE TABLE IF NOT EXISTS worklog_revisions (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    worklog_id  TEXT NOT NULL REFERENCES worklogs(id) ON DELETE CASCADE,
+    version     INTEGER NOT NULL,
+    kind        TEXT NOT NULL,
+    changed_at  TEXT NOT NULL,
+    before_json TEXT,
+    after_json  TEXT,
+    note        TEXT
+);
 """
 
 

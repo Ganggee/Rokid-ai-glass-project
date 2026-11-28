@@ -73,6 +73,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     finally:
         conn.close()
     settings.upload_dir.mkdir(parents=True, exist_ok=True)
+    c = connect(settings.database_path)
+    try:  # Task 4 retention: expired drafts / old photo files / soft-deleted logs past the keep window
+        from .services import worklog_service
+
+        worklog_service.purge(c, settings)
+    except Exception:
+        log.exception("work log purge failed")
+    finally:
+        c.close()
 
     @app.exception_handler(ApiError)
     async def _api_error(_request: Request, exc: ApiError):
@@ -113,11 +122,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     from .routers import inventory
 
-    from .routers import admin, meal_logs, meals, nutrition
+    from .routers import admin, meal_logs, meals, nutrition, worklogs
 
     app.include_router(inventory.router)
     app.include_router(meals.router)
     app.include_router(meal_logs.router)
     app.include_router(nutrition.router)
+    app.include_router(worklogs.router)
     app.include_router(admin.router)
     return app
