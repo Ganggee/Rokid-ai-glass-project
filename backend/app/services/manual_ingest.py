@@ -169,7 +169,13 @@ def _circled(text: str) -> str:
     from extractive answers. Keep them as '3.' list markers."""
     # round 5: only a circled number that starts a line AND is followed by a space is a step marker; '①번 버튼',
     # '①-② 단계', '①②③' are text and keep NFKC's plain digits as before
-    return re.sub(r"(?m)^(\s*)([①-⑳])[ \t]+", lambda m: m.group(1) + _CIRCLED[m.group(2)] + " ", text)
+    # round 6: a line that mentions another circled number ('③ 과 ④ 를 연결합니다', '① ~ ③ 단계') is about the
+    # numbered PARTS, not a step: left to NFKC as before
+    def one(m):
+        rest = text[m.end(): text.find("\n", m.end()) if "\n" in text[m.end():] else len(text)]
+        return m.group(0) if re.search(r"[①-⑳]", rest) else m.group(1) + _CIRCLED[m.group(2)] + " "
+
+    return re.sub(r"(?m)^([ \t]*)([①-⑳])[ \t\u00a0]+", one, text)
 
 def clean_pages(pages: list[str]) -> list[str]:
     """Drop page-number lines and lines repeated at the top/bottom of >= 60 % of pages (headers/footers)."""

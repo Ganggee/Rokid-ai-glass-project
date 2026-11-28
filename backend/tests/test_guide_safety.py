@@ -227,7 +227,9 @@ def test_circled_step_numbers_survive_ingest():
     from backend.app.services import manual_ingest as mi
 
     assert mi._circled("① 전원을 켭니다.\n③ 표시등을 확인합니다.") == "1. 전원을 켭니다.\n3. 표시등을 확인합니다."
-    for text in ("①번 버튼을 3초간 누릅니다.", "①-② 단계를 반복하지 마십시오.", "①②③ 순서", "버튼 ① 을 누릅니다."):
+    assert mi._circled("②\u00a0전원을 켭니다.") == "2. 전원을 켭니다."
+    for text in ("①번 버튼을 3초간 누릅니다.", "①-② 단계를 반복하지 마십시오.", "①②③ 순서", "버튼 ① 을 누릅니다.",
+                 "③ 과 ④ 를 연결합니다.", "⑤ 와 ⑥ 사이를 닦습니다.", "① ~ ③ 단계를 반복합니다."):
         assert mi._circled(text) == text                                   # not a list marker: left to NFKC
 
 
