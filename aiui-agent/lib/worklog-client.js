@@ -51,9 +51,13 @@ const NOT_DONE = /(안\s*(했|함|됨|됐|해|된)|못\s*(했|함|해|됨)|(하|
 // same as worklog_parser.NOT_DONE_2 (failed / skipped / refused / postponed / told not to)
 const NOT_DONE_2 = /(실패|불가|생략|깜[빡박]\s*(했|함|잊)|빠뜨|(교체|보충|수리|세척|충전|설치|조치|교환|부착|연결)\s*없이|취소|연기\s*(했|함|됨|하기로)|미뤘|미룸|거부|거절|말라|말래|아님|아니었|않음|중단|포기|(^|[^가-힣])못\s+[가-힣]|(^|[^가-힣])안\s+(끝|마치|마쳤|했|함|됨|돼|되|해))/;
 
+// same as worklog_parser.NOT_RIGHT (a state / wrong / partial result: 미연결됨, 잘못 연결됨, 반쯤 교체함, 2개만교체함)
+const STEMS = '교체|보충|수리|세척|충전|설치|회수|전달|정리|반납|폐기|소독|조치|교환|재부착|부착|연결|업데이트|포장|발송|청소|준비|주문';
+const NOT_RIGHT = new RegExp('(미\\s*(' + STEMS + ')|잘못|거꾸로|반대로|느슨|헐겁|덜\\s|반쯤|[0-9가-힣%]만\\s*(' + STEMS + ')|(^|[^가-힣])(안|못)\\s*하(고|지|여|였))');
+
 export function statusOf(s) {
   if (s.follow_up_actions.length || s.actions_unclear.length
-    || s.observations.some((o) => PROBLEM.test(o) || NOT_DONE.test(o) || NOT_DONE_2.test(o))) return '확인 필요';
+    || s.observations.some((o) => PROBLEM.test(o) || NOT_DONE.test(o) || NOT_DONE_2.test(o) || NOT_RIGHT.test(o))) return '확인 필요';
   if (s.actions_completed.length) return '조치 완료';
   if (s.observations.length && s.observations.every((o) => NORMAL.test(o))) return '정상';
   return '기록';

@@ -41,7 +41,7 @@ NO_NEED = re.compile(r"필요\s*(없|X|x\b|하지\s*않)")
 # plain completion ENDING and no attempt / obligation / hearsay / maybe / pending / '(X)' word anywhere; any other
 # clause with an action is 'completion unclear', which the person settles with one tap on the HUD (safe side).
 _DONE_ENDINGS = (r"했음|했다|했습니다|했어요|했어|했고|했으며|했으나|했지만|했는데|하였음|하였다|하였습니다|함|해\s*둠|해\s*뒀음|"
-                 r"해\s*놨음|해\s*놓았음|됨|됐음|됐다|되었음|되었습니다|완료|완료함|완료했음|완료했다|완료했습니다|완료됨|완료되었음|"
+                 r"해\s*놨음|해\s*놓았음|됐음|됐다|되었음|되었습니다|완료|완료함|완료했음|완료했다|완료했습니다|완료됨|완료되었음|"
                  r"완료되었습니다|끝|끝남|끝났음|마침|마쳤음|마쳤다")
 HEDGE = re.compile(r"(시도|뻔|어야|라던|다던|다더|더라|라더|라고|다고|(ㄹ|을|할|될|됐을|했을)\s*수|여부|확인\s*전|\(\s*x\s*\)|"
                    r"\bx\s*\)|모름|모르|같음|같다|듯|보류|아마|추정|예상|\?|"
@@ -57,6 +57,11 @@ ACTION_STEMS = ("교체", "보충", "수리", "세척", "충전", "설치", "회
 # round 4: the completion ending must follow the ACTION itself ('교체함', '교체는 했으나', '세척 완료했습니다'), not another
 # verb after it ('교체 안내함', '교체하려고 함', '교체를 시작함', '교체 검토함' are not a done replacement)
 DONE_END = re.compile(r"(" + "|".join(ACTION_STEMS) + r")(을|를|은|는|도|이|가)?\s*(완료\s*)?(" + _DONE_ENDINGS + r")\s*[.!]?$")
+_STEMS = "|".join(ACTION_STEMS)
+# round 5 (independent review): a state or a partial / wrong result is not a completed action - '미연결됨', '미교체함',
+# '잘못 연결됨', '거꾸로 부착됨', '덜 충전됨', '반쯤 교체함', '2개만교체함', '50%만 충전됨', '교체 안하고', '못하고'
+NOT_RIGHT = re.compile(r"(미\s*(" + _STEMS + r")|잘못|거꾸로|반대로|느슨|헐겁|덜\s|반쯤|[0-9가-힣%]만\s*(" + _STEMS + r")|"
+                       r"(?<![가-힣])(안|못)\s*하(고|지|여|였))")
 CONTEXT_STEMS = ("확인", "점검", "방문", "운영", "교육", "참석", "진행")
 PROBLEM = ("부족", "누락", "파손", "고장", "불량", "오염", "손상", "분실", "만료", "미작동", "깨짐", "찢어", "결함", "오작동",
            "빠짐", "빠졌")  # round 4: '교체했지만 다시 빠짐' must not end as '조치 완료'
@@ -106,7 +111,8 @@ _TRAIL = re.compile(r"(했습니다|했어요|했음|했다|했고|했으며|했
 
 def _clean(clause: str) -> str:
     c = clause.strip()
-    if NOT_DONE.search(c) or NOT_DONE_2.search(c) or NO_NEED.search(c) or UNSURE.search(c) or HEDGE.search(c):  # verbatim
+    if (NOT_DONE.search(c) or NOT_DONE_2.search(c) or NO_NEED.search(c) or UNSURE.search(c) or HEDGE.search(c)
+            or NOT_RIGHT.search(c)):  # keep the ending verbatim
         return re.sub(r"\s+", " ", c).strip()
     for _ in range(2):
         m = _TRAIL.search(c)
@@ -127,7 +133,7 @@ def _clean(clause: str) -> str:
 
 def classify(clause: str) -> str:
     """'follow_up' | 'completed' | 'unclear' | 'context' | 'observation'."""
-    if NOT_DONE.search(clause) or NOT_DONE_2.search(clause) or NO_NEED.search(clause):
+    if NOT_DONE.search(clause) or NOT_DONE_2.search(clause) or NO_NEED.search(clause) or NOT_RIGHT.search(clause):
         return "observation"  # a stated fact ("not replaced", "failed", "not needed") - never done, never a to-do
     if UNSURE.search(clause):
         return "unclear"      # hearsay / unknown: the person must say whether it was done
@@ -207,7 +213,7 @@ def structure(transcript: str, *, today: date, conn: sqlite3.Connection | None =
         if d is not None:
             wd, wds = d.isoformat(), "transcript"
     obs, done, todo, unclear = buckets["observation"], buckets["completed"], buckets["follow_up"], buckets["unclear"]
-    problem = any(PROBLEM_RE.search(o) or NOT_DONE.search(o) or NOT_DONE_2.search(o) for o in obs)  # "not replaced" needs a check too
+    problem = any(PROBLEM_RE.search(o) or NOT_DONE.search(o) or NOT_DONE_2.search(o) or NOT_RIGHT.search(o) for o in obs)  # "not replaced" needs a check too
     if todo or unclear or problem:
         status = "확인 필요"
     elif done:
