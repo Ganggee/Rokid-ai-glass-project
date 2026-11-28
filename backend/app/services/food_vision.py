@@ -141,7 +141,10 @@ def _extract_json(text: str) -> Any:
     end = s.rfind(closer)
     if end <= start:
         raise ValueError("unterminated JSON")
-    return json.loads(s[start:end + 1])
+    try:
+        return json.loads(s[start:end + 1])
+    except RecursionError as exc:  # independent review round 5: 100k nested '[' from a model reply -> HTTP 500
+        raise ValueError("JSON nested too deeply") from exc
 
 
 def validate_reply(text: str) -> dict[str, Any]:
