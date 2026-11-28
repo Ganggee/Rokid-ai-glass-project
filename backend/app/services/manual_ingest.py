@@ -167,7 +167,9 @@ _CIRCLED = {chr(0x2460 + i): f"{i + 1}." for i in range(20)}  # ①..⑳
 def _circled(text: str) -> str:
     """Round 4: NFKC turns '③' into '3', which no longer looks like a numbered step, so circled steps vanished
     from extractive answers. Keep them as '3.' list markers."""
-    return re.sub(r"(?m)^(\s*)([①-⑳])\s*", lambda m: m.group(1) + _CIRCLED[m.group(2)] + " ", text)
+    # round 5: only a circled number that starts a line AND is followed by a space is a step marker; '①번 버튼',
+    # '①-② 단계', '①②③' are text and keep NFKC's plain digits as before
+    return re.sub(r"(?m)^(\s*)([①-⑳])[ \t]+", lambda m: m.group(1) + _CIRCLED[m.group(2)] + " ", text)
 
 def clean_pages(pages: list[str]) -> list[str]:
     """Drop page-number lines and lines repeated at the top/bottom of >= 60 % of pages (headers/footers)."""

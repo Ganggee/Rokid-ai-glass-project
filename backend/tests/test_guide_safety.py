@@ -227,3 +227,12 @@ def test_circled_step_numbers_survive_ingest():
     from backend.app.services import manual_ingest as mi
 
     assert mi._circled("① 전원을 켭니다.\n③ 표시등을 확인합니다.") == "1. 전원을 켭니다.\n3. 표시등을 확인합니다."
+    for text in ("①번 버튼을 3초간 누릅니다.", "①-② 단계를 반복하지 마십시오.", "①②③ 순서", "버튼 ① 을 누릅니다."):
+        assert mi._circled(text) == text                                   # not a list marker: left to NFKC
+
+
+@pytest.mark.parametrize("reply", ['{"steps": [{"body": "x", "chunk_ids": 5}]}', '{"steps": [{"body": "x", "chunk_ids": true}]}',
+                                   "[" * 100000 + "]" * 100000, '{"steps":' * 50000 + "1" + "}" * 50000])
+def test_malformed_llm_reply_falls_back_not_500(tmp_path, reply):
+    r = _ask_llm(tmp_path, lambda s0: reply)
+    assert r["mode"] == "extractive" and [x["body"] for x in r["steps"]] == EXTRACTIVE

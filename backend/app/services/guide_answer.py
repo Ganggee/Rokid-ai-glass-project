@@ -301,7 +301,7 @@ def llm_steps(settings, question: str, hits: list[dict],
         return None, None, [f"llm_not_used:{st} - manual excerpt shown"]
     try:
         data = _extract_json(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None, None, ["llm_reply_invalid_json - manual excerpt shown"]
     if not isinstance(data, dict) or not isinstance(data.get("steps", []), list):
         return None, None, ["llm_reply_invalid_schema - manual excerpt shown"]
@@ -310,7 +310,9 @@ def llm_steps(settings, question: str, hits: list[dict],
     for s in data.get("steps", [])[:MAX_STEPS]:
         if not isinstance(s, dict):
             continue
-        ids = [i for i in (s.get("chunk_ids") or []) if isinstance(i, int) and i in by_id]
+        raw_ids = s.get("chunk_ids")
+        raw_ids = raw_ids if isinstance(raw_ids, list) else []  # round 5: "chunk_ids": 5 was HTTP 500
+        ids = [i for i in raw_ids if isinstance(i, int) and not isinstance(i, bool) and i in by_id]
         body = str(s.get("body") or "").strip()[:300]
         if not ids:
             warnings.append("llm_step_without_valid_source_dropped")
