@@ -17,13 +17,15 @@
 | P0-A 오프라인 차감 차단·완료/실패/미확정 표시·재확인 시 자동 복구 | 완료 | 11d7b9b | AIUI HARNESS PASS (TASK1 offline, uncertain) + 변이 검사 |
 | P0-A E2E 20→19→재진입 19→서버 재기동 19→Excel 19→Excel +5→안경 24, 이력 use 1·adjust 1 | 완료 | 11d7b9b | AIUI HARNESS PASS (TASK1 E2E) |
 | P0-A 연타·재전송·끊김 중복 차감 0 | 완료 | 11d7b9b | AIUI HARNESS PASS (double confirm, lost response, never reached) |
-| P0-B 기기 체크리스트 / 보안 문서 | 진행 예정 | | |
+| P0-A 네트워크 이벤트(`onNetworkStatus`) — offline 즉시 표시, online 시 실제 재확인 | 완료 | d4f36cc | AIUI HARNESS PASS |
+| P0-B 기기 점검 화면(`pages/diag`) + 증거 로그 API(`device-reports`, `diagnostics/photo`), schema v3 additive | 완료 | 96b03c0 | BACKEND PASS (v2→v3 마이그레이션 포함), AIUI HARNESS PASS |
+| P0-B 실기기 체크리스트 `docs/task1-device-checklist.md`, 보안 `docs/task1-security.md` | 완료 | (이 커밋) | 문서 |
 | P1-A QR→OCR→Vision 후보 | 진행 예정 | | |
 | P1-B Excel 신뢰성 표시·서식 보존 점검 | 진행 예정 | | |
 | P1-C 실사·낮은 재고·유효기간·LOT 평가 | 진행 예정 | | |
 
 ## 실기기 검증 필요 (NOT VERIFIED)
-`docs/task1-device-checklist.md` 참조 (작성 예정).
+`docs/task1-device-checklist.md`의 C1–C5, U1–U9, D1–D7, Q1–Q3 전부. 이 세션에서는 Simulator·RV101을 조작할 수 없었음.
 
 ## 다음 세션에서 이어가기
 ```bash
