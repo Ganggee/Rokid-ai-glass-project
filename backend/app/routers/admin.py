@@ -103,6 +103,7 @@ for (const [k, id] of [['before','cb'],['after','ca']]) {
   const pt = e => { const b = c.getBoundingClientRect(); return [(e.clientX - b.left) * c.width / b.width, (e.clientY - b.top) * c.height / b.height]; };
   c.onmousedown = e => { if (imgs[k] && items[sel]) drag = {k, p: pt(e)}; };
   c.onmouseup = e => { if (!drag || drag.k !== k) return; const [x0,y0] = drag.p, [x1,y1] = pt(e); drag = null;
+    if (Math.abs(x1-x0) < 3 || Math.abs(y1-y0) < 3) return;  // a click without dragging is not a region (w=0 -> 422)
     items[sel][k + '_region'] = {type:'bbox', x:Math.min(x0,x1), y:Math.min(y0,y1), w:Math.abs(x1-x0), h:Math.abs(y1-y0)}; renderItems(); draw(); };
 }
 async function saveItems(){

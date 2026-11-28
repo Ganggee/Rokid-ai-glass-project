@@ -361,3 +361,9 @@ def test_migration_v3_to_v4_keeps_meal_rows(tmp_path):
     assert {"recognition_source", "ai_label", "region_source", "recognition_id"} <= cols
     assert conn.execute("SELECT label FROM meal_items WHERE id='i1'").fetchone()[0] == "밥"
     assert conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0] == str(models.SCHEMA_VERSION)
+
+
+def test_deeply_nested_reply_is_invalid_json_not_a_crash():
+    """Independent review round 5: a 100k-deep model reply raised RecursionError (HTTP 500)."""
+    with pytest.raises(ValueError):
+        fv._extract_json("[" * 100000 + "]" * 100000)
