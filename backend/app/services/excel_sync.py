@@ -124,6 +124,15 @@ def _snapshot(conn):
     return seq, snap, tx
 
 
+def _cells_as_text(ws) -> None:
+    """Every string cell is written as text (inlineStr), so '=…', '+…', '@…' are shown, never evaluated, and the
+    value read back on import is exactly the stored one (no added apostrophe that would change the product)."""
+    for row in ws.iter_rows():
+        for c in row:
+            if isinstance(c.value, str):
+                c.data_type = "s"
+
+
 def _write_workbook(tmp: Path, export_id: str, snap: dict, tx) -> None:
     from openpyxl import Workbook
 
@@ -145,6 +154,8 @@ def _write_workbook(tmp: Path, export_id: str, snap: dict, tx) -> None:
     for t in tx:
         wt.append([t["id"], t["created_at"], t["product_id"], t["tx_type"], t["quantity_delta"], t["stock_before"],
                    t["stock_after"], t["source"], t["note"]])
+    for sheet in (ws, wt):  # independent review: '=HYPERLINK(..)' in a name / location / note was a live formula
+        _cells_as_text(sheet)
     meta = wb.create_sheet("_sync")
     meta.append(["export_id", export_id])
     meta.append(["exported_at", utcnow()])
