@@ -28,6 +28,13 @@ _NUM_RE = re.compile(r"(?<![가-힣0-9])(?:(열|스물|스무|서른|마흔|쉰)
 # pre-merge review WORKLOG-02: "교체 안 했음" / "미완료" / "필요 없음" were recorded as done / follow-up
 NOT_DONE = re.compile(r"(안\s*(했|함|됨|됐|해|된)|못\s*(했|함|해|됨)|(하|되)지\s*(않|못)|않았|못했|미완료|미완|미실시|미조치|"
                       r"완료\s*(안|못|되지)|아직\s*안)")
+# independent review round 2: failure / skipped / postponed / refused / told-not-to / "it was not" are not done either
+# ('연기' alone is also smoke, '깜빡임' a blinking LED, '이상 없이' normal - so only the action senses are matched)
+NOT_DONE_2 = re.compile(r"(실패|불가|생략|깜[빡박]\s*(했|함|잊)|빠뜨|(교체|보충|수리|세척|충전|설치|조치|교환|부착|연결)\s*없이|취소|"
+                        r"연기\s*(했|함|됨|하기로)|미뤘|미룸|거부|거절|말라|말래|아님|아니었|않음|중단|포기)")
+# hearsay or unknown: '교체했다고 들었음', '완료 여부 모름' -> completion not confirmed by the writer
+UNSURE = re.compile(r"(들었|들음|(했|됐|된|한)다고|(이|였|완료|교체)?라고\s*(함|했|하|들)|여부\s*(모름|모르|불명|미상|확인\s*(필요|안|못))|"
+                    r"모름|모르겠|모르는|확실하지|불확실|것\s*같|듯함|듯\s*하)")
 NO_NEED = re.compile(r"필요\s*(없|X|x\b|하지\s*않)")
 FUTURE = ("필요", "예정", "해야", "할 것", "할것", "하겠", "할게", "할께", "요청", "내일", "모레", "다음 주", "다음주",
           "다음에", "추후", "나중에", "준비할", "보충할", "주문할", "바람", "요망", "부탁", "해 주세요", "해주세요")
@@ -84,7 +91,7 @@ _TRAIL = re.compile(r"(했습니다|했어요|했음|했다|했고|했으며|했
 
 def _clean(clause: str) -> str:
     c = clause.strip()
-    if NOT_DONE.search(c) or NO_NEED.search(c):  # keep the negating ending verbatim ("안 했음", "필요 없음")
+    if NOT_DONE.search(c) or NOT_DONE_2.search(c) or NO_NEED.search(c) or UNSURE.search(c):  # keep the ending verbatim
         return re.sub(r"\s+", " ", c).strip()
     for _ in range(2):
         m = _TRAIL.search(c)
@@ -105,8 +112,10 @@ def _clean(clause: str) -> str:
 
 def classify(clause: str) -> str:
     """'follow_up' | 'completed' | 'unclear' | 'context' | 'observation'."""
-    if NOT_DONE.search(clause) or NO_NEED.search(clause):
-        return "observation"  # a stated fact ("not replaced", "not needed") - never done, never a to-do
+    if NOT_DONE.search(clause) or NOT_DONE_2.search(clause) or NO_NEED.search(clause):
+        return "observation"  # a stated fact ("not replaced", "failed", "not needed") - never done, never a to-do
+    if UNSURE.search(clause):
+        return "unclear"      # hearsay / unknown: the person must say whether it was done
     if any(k in clause for k in FUTURE):
         return "follow_up"
     has_action = any(a in clause for a in ACTION_STEMS)
@@ -181,7 +190,7 @@ def structure(transcript: str, *, today: date, conn: sqlite3.Connection | None =
         if d is not None:
             wd, wds = d.isoformat(), "transcript"
     obs, done, todo, unclear = buckets["observation"], buckets["completed"], buckets["follow_up"], buckets["unclear"]
-    problem = any(PROBLEM_RE.search(o) or NOT_DONE.search(o) for o in obs)  # "not replaced" needs a check too
+    problem = any(PROBLEM_RE.search(o) or NOT_DONE.search(o) or NOT_DONE_2.search(o) for o in obs)  # "not replaced" needs a check too
     if todo or unclear or problem:
         status = "확인 필요"
     elif done:

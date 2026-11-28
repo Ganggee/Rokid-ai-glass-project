@@ -33,9 +33,33 @@ def connect(path: Path) -> sqlite3.Connection:
     return conn
 
 
+def _rebuild_old_excel_exports(conn: sqlite3.Connection) -> list[str]:
+    """Pre-merge review (independent reviewer): the first v2 layout (7037086) kept the merge baseline inline
+    (excel_exports.snapshot_json NOT NULL, status written|failed). 0f86e0a moved it to excel_snapshots without a
+    version bump, so such a database failed every export ('no column named snapshot_sha'). An ADD COLUMN is not
+    enough (the old NOT NULL column would block inserts): the table is rebuilt. Written baselines are kept so
+    files carrying their export_id still merge; the old table is kept as excel_exports_v2_legacy (nothing deleted)."""
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(excel_exports)")}
+    if not cols or "snapshot_sha" in cols:
+        return []
+    import hashlib
+
+    conn.execute("ALTER TABLE excel_exports RENAME TO excel_exports_v2_legacy")
+    conn.executescript(SCHEMA)  # creates the current excel_exports / excel_snapshots
+    rows = conn.execute("SELECT export_id, path, change_seq, snapshot_json, sha256, created_at FROM excel_exports_v2_legacy "
+                        "WHERE status = 'written' AND snapshot_json IS NOT NULL").fetchall()
+    for r in rows:
+        snap_sha = hashlib.sha256(r[3].encode("utf-8")).hexdigest()
+        conn.execute("INSERT OR IGNORE INTO excel_snapshots(sha, snapshot_json, created_at) VALUES (?,?,?)",
+                     (snap_sha, r[3], r[5]))
+        conn.execute("INSERT OR IGNORE INTO excel_exports(export_id, path, change_seq, snapshot_sha, sha256, status, "
+                     "created_at) VALUES (?,?,?,?,?, 'written', ?)", (r[0], r[1], r[2], snap_sha, r[4], r[5]))
+    return [f"excel_exports rebuilt ({len(rows)} baselines kept, old table excel_exports_v2_legacy)"]
+
+
 def migrate(conn: sqlite3.Connection) -> list[str]:
     """Add columns introduced after v1. Idempotent: checks PRAGMA table_info first."""
-    added = []
+    added = _rebuild_old_excel_exports(conn)
     for table, cols in MIGRATION_COLUMNS.items():
         existing = {r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
         for name, decl in cols:
