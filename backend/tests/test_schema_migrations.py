@@ -126,3 +126,42 @@ def test_sequential_upgrade_v1_to_current_then_app_reads_it(tmp_path):
         w = api.get("/api/v1/worklogs/wl-old")
         assert w.status_code == 200 and w.json()["raw_transcript"] == "센서 2개 부족"
         assert api.get("/api/v1/guides/manuals").status_code == 200
+
+
+
+def _all_schema_commits() -> list[str]:
+    r = subprocess.run(["git", "log", "--format=%h", "--", "backend/app/models.py"], capture_output=True, text=True,
+                       cwd=str(ROOT))
+    return r.stdout.split() if r.returncode == 0 else []
+
+
+@pytest.mark.parametrize("commit", _all_schema_commits() or ["no-git-history"])
+def test_every_historical_schema_file_migrates_and_exports(tmp_path, commit):
+    """Independent review: the version-introducing commits are not enough - 0f86e0a changed excel_exports inside
+    v2. Every commit that touched models.py is rebuilt, migrated, compared with a fresh DB and used once."""
+    if commit == "no-git-history":
+        pytest.skip("git history not available")
+    from backend.app.services import excel_sync as xs
+
+    r = subprocess.run(["git", "show", f"{commit}:backend/app/models.py"], capture_output=True, text=True, cwd=str(ROOT))
+    ns: dict = {}
+    exec(r.stdout, ns)  # noqa: S102 - our own committed schema file
+    c = connect(tmp_path / "h.sqlite3")
+    c.executescript(ns["SCHEMA"])
+    for table, cols in ns.get("MIGRATION_COLUMNS", {}).items():
+        existing = {x[1] for x in c.execute(f"PRAGMA table_info({table})")}
+        for name, decl in cols:
+            if name not in existing:
+                c.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
+    c.execute("INSERT INTO products(product_id, product_name, stock_qty, unit, created_at, updated_at) "
+              "VALUES ('OLD-1', '이전 제품', 7, 'ea', ?, ?)", (NOW, NOW))
+    init_db(c)
+    fresh = connect(tmp_path / "fresh.sqlite3")
+    init_db(fresh)
+    want, got = tables(fresh), tables(c)
+    fresh.close()
+    for t, cols in want.items():
+        assert t in got and cols <= got[t], f"{commit}: {t} missing {sorted(cols - got.get(t, set()))}"
+    if "excel_exports" in got:
+        assert xs.sync_once(c, tmp_path / "x" / "inventory.xlsx", apply=True, policy="merge_delta")["status"] == "exported"
+    c.close()
