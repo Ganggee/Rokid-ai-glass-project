@@ -31,11 +31,19 @@ NOT_DONE = re.compile(r"(안\s*(했|함|됨|됐|해|된)|못\s*(했|함|해|됨)
 # independent review round 2: failure / skipped / postponed / refused / told-not-to / "it was not" are not done either
 # ('연기' alone is also smoke, '깜빡임' a blinking LED, '이상 없이' normal - so only the action senses are matched)
 NOT_DONE_2 = re.compile(r"(실패|불가|생략|깜[빡박]\s*(했|함|잊)|빠뜨|(교체|보충|수리|세척|충전|설치|조치|교환|부착|연결)\s*없이|취소|"
-                        r"연기\s*(했|함|됨|하기로)|미뤘|미룸|거부|거절|말라|말래|아님|아니었|않음|중단|포기)")
+                        r"연기\s*(했|함|됨|하기로)|미뤘|미룸|거부|거절|말라|말래|아님|아니었|않음|중단|포기|"
+                        r"(?<![가-힣])못\s+[가-힣]|(?<![가-힣])안\s+(끝|마치|마쳤|했|함|됨|돼|되|해))")
 # hearsay or unknown: '교체했다고 들었음', '완료 여부 모름' -> completion not confirmed by the writer
 UNSURE = re.compile(r"(들었|들음|(했|됐|된|한)다고|(이|였|완료|교체)?라고\s*(함|했|하|들)|여부\s*(모름|모르|불명|미상|확인\s*(필요|안|못))|"
                     r"모름|모르겠|모르는|확실하지|불확실|것\s*같|듯함|듯\s*하)")
 NO_NEED = re.compile(r"필요\s*(없|X|x\b|하지\s*않)")
+# independent review round 3: a blacklist of "not done" words can never be complete. 'Completed' therefore needs a
+# plain completion ENDING and no attempt / obligation / hearsay / maybe / pending / '(X)' word anywhere; any other
+# clause with an action is 'completion unclear', which the person settles with one tap on the HUD (safe side).
+DONE_END = re.compile(r"(했음|했다|했습니다|했어요|했어|했고|했으며|했으나|했지만|했는데|함|완료|완료함|완료했음|완료했다|완료했습니다|"
+                      r"완료됨|완료되었음|완료되었습니다|됐음|됐다|되었음|되었습니다|마쳤음|마쳤다|마침|끝냈음|끝냈다|끝남|끝났음)\s*[.!]?$")
+HEDGE = re.compile(r"(시도|뻔|어야|라던|다던|다더|더라|라더|라고|다고|(ㄹ|을|할|될|됐을|했을)\s*수|여부|확인\s*전|\(\s*x\s*\)|"
+                   r"\bx\s*\)|모름|모르|같음|같다|듯|보류|아마|추정|예상)", re.I)
 FUTURE = ("필요", "예정", "해야", "할 것", "할것", "하겠", "할게", "할께", "요청", "내일", "모레", "다음 주", "다음주",
           "다음에", "추후", "나중에", "준비할", "보충할", "주문할", "바람", "요망", "부탁", "해 주세요", "해주세요")
 COMPLETED = re.compile(r"(했음|했다|했습니다|했어요|했고|했으며|했으나|했지만|했는데|했어|됐음|됐다|되었음|되었습니다|완료|마쳤|끝냈|끝났|"
@@ -91,7 +99,7 @@ _TRAIL = re.compile(r"(했습니다|했어요|했음|했다|했고|했으며|했
 
 def _clean(clause: str) -> str:
     c = clause.strip()
-    if NOT_DONE.search(c) or NOT_DONE_2.search(c) or NO_NEED.search(c) or UNSURE.search(c):  # keep the ending verbatim
+    if NOT_DONE.search(c) or NOT_DONE_2.search(c) or NO_NEED.search(c) or UNSURE.search(c) or HEDGE.search(c):  # verbatim
         return re.sub(r"\s+", " ", c).strip()
     for _ in range(2):
         m = _TRAIL.search(c)
@@ -119,7 +127,9 @@ def classify(clause: str) -> str:
     if any(k in clause for k in FUTURE):
         return "follow_up"
     has_action = any(a in clause for a in ACTION_STEMS)
-    if has_action and COMPLETED.search(clause):
+    if has_action and HEDGE.search(clause):
+        return "unclear"
+    if has_action and DONE_END.search(clause.strip()):
         return "completed"
     if has_action and not PROBLEM_RE.search(clause) and not NORMAL_RE.search(clause):
         return "unclear"

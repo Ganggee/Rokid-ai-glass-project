@@ -490,18 +490,37 @@ def test_not_done_is_never_recorded_as_done(text, obs, done, todo):
 # independent review round 2: more ways of saying "not done" / "not sure it was done"
 @pytest.mark.parametrize("text", ["센서 교체 실패했음", "교체 불가했음", "교체는 생략했음", "교체를 깜빡했음", "교체 없이 점검만 했음",
                                   "교체 취소했음", "교체 연기했음", "교체는 고객이 거부했음", "교체하지 말라고 했음",
-                                  "교체했다고 들었음", "교체 완료 여부 모름", "교체 완료라고 했는데 아님"])
+                                  "교체했다고 들었음", "교체 완료 여부 모름", "교체 완료라고 했는데 아님",
+                                  # round 3
+                                  "패치 교체를 시도했으나 결국 못 끼웠음", "배터리 교체는 보류했음", "교체할 뻔했음",
+                                  "교체했어야 했는데", "교체를 못 끝냈음", "교체했다더라", "교체 완료라던데",
+                                  "교체 완료됐을 수도 있음", "교체 완료 여부는 확인 전", "충전 시도했지만 안 됨", "교체 완료(X)"])
 def test_failed_skipped_refused_or_hearsay_is_never_done(text):
     r = wp.structure(text, today=date(2026, 11, 29), work_date="2026-11-29")
     assert r["actions_completed"] == [] and r["status"] == "확인 필요", r
     kept = r["observations"] + r["actions_unclear"]
-    assert " ".join(kept).replace(" ", "") == text.replace(" ", ""), kept      # wording kept, ending included
+    flat = text.replace(" ", "")                                               # wording kept, ending included
+    assert all(k.replace(" ", "") in flat for k in kept) and sum(len(k.replace(" ", "")) for k in kept) == len(flat), kept
 
 
 @pytest.mark.parametrize("text,kind", [("이상 없이 정상 작동", "observation"), ("LED 깜빡임 확인", "context"),
                                        ("연기 냄새 없음 정상", "observation"), ("센서 교체했음", "completed")])
 def test_not_done_words_do_not_misfire(text, kind):
     assert wp.classify(text) == kind
+
+
+@pytest.mark.parametrize("text", ["센서 3개 교체했음", "센서 교체 완료", "고장 없이 교체 완료", "연기 감지기 교체했음", "패치 충전함",
+                                  "세척 완료했습니다", "부착 완료됨"])
+def test_plain_completion_is_still_done(text):
+    r = wp.structure(text, today=date(2026, 11, 29), work_date="2026-11-29")
+    assert len(r["actions_completed"]) == 1 and r["status"] == "조치 완료", r
+
+
+def test_unusual_completion_wording_goes_to_unclear_not_done():
+    """Known safe-side limit: wording the rules do not recognise is never 'done'; the person moves it with one tap."""
+    for text in ("교체 취소 요청 처리 완료", "포기하지 않고 수리 완료"):
+        r = wp.structure(text, today=date(2026, 11, 29), work_date="2026-11-29")
+        assert r["actions_completed"] == [] and r["status"] == "확인 필요", r
 
 
 # ------------------------------------------------------------------ pre-merge review WORKLOG-01: attached != analysed
