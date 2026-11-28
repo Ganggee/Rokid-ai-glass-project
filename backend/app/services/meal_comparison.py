@@ -94,10 +94,17 @@ def region_shared_fraction(ra: dict | None, rb: dict | None) -> float:
     import cv2
     import numpy as np
 
-    pts = np.array(a + b, dtype=np.float64)
+    def area(poly):
+        q = np.array(poly, dtype=np.float64)
+        return abs(float(np.dot(q[:, 0], np.roll(q[:, 1], 1)) - np.dot(q[:, 1], np.roll(q[:, 0], 1)))) / 2
+
+    if area(a) > area(b):
+        a, b = b, a  # the canvas covers the SMALLER region: every pixel of the intersection lies inside it (round 4:
+    #               a 12 px region inside a 4000 px one was downscaled to ~3 px and scored exactly 0.25)
+    pts = np.array(a, dtype=np.float64)
     x0, y0 = np.floor(pts.min(axis=0)).astype(int)
     x1, y1 = np.ceil(pts.max(axis=0)).astype(int)
-    scale = min(1.0, 1024.0 / max(1, x1 - x0, y1 - y0))  # bounded canvas
+    scale = 256.0 / max(1, x1 - x0, y1 - y0)  # the smaller region is drawn ~256 px wide, whatever its real size
     shape = (int((y1 - y0) * scale) + 2, int((x1 - x0) * scale) + 2)
 
     def mask(poly):
@@ -106,8 +113,8 @@ def region_shared_fraction(ra: dict | None, rb: dict | None) -> float:
         cv2.fillPoly(m, [q], 1)
         return m
 
-    ma, mb = mask(a), mask(b)
-    small = min(int(ma.sum()), int(mb.sum()))
+    ma, mb = mask(a), mask(b)  # b is clipped to the canvas by fillPoly
+    small = int(ma.sum())
     # edge pixels are shared by touching shapes; erode the intersection by one pixel so touching != overlapping
     inter = cv2.erode((ma & mb), np.ones((3, 3), np.uint8)).sum()
     return float(inter) / small if small > 0 else 0.0

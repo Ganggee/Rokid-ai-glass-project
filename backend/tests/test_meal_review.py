@@ -7,8 +7,11 @@ import io
 import json
 import urllib.error
 
+import pytest
+
 
 from backend.app.services import food_vision as fv
+from backend.app.services import meal_comparison as mc
 from backend.app.vision import optional_food_model as ofm
 
 from .synthetic_meal import encode_jpeg, render_meal
@@ -169,3 +172,35 @@ def test_mock_and_real_are_distinguishable(api):  # noqa: F811
     assert r["recognition_source"] == "demo" and r["is_demo"] and r["ai_mode"] == "AI_DEMO"
     cap = c.get("/api/v1/meals/vision-capabilities").json()["external"]
     assert cap["is_demo"] is True and "DEMO" in cap["reason"]
+
+
+@pytest.mark.parametrize("region", [
+    {"type": "bbox", "x": 1, "y": 1},                                   # no w / h
+    {"type": "polygon"},                                                # no points
+    {"type": "bbox", "points": [[0, 0], [5, 0], [0, 5]]},              # bbox carrying points
+    {"type": "bbox", "x": 0, "y": 0, "w": 1e308, "h": 1e308},          # absurd size
+    {"type": "bbox", "x": 0, "y": 0, "w": 0, "h": 10},                 # zero width
+])
+def test_invalid_region_is_rejected_not_a_500(api, region):  # noqa: F811
+    """Independent review round 4: these were stored with 200 and analyze then failed with HTTP 500."""
+    c = api()
+    sid = c.post("/api/v1/meals/sessions", json={}).json()["session_id"]
+    r = c.post(f"/api/v1/meals/{sid}/items", json={"items": [{"label": "밥", "before_region": region}]})
+    assert r.status_code == 422, r.text
+    assert c.get(f"/api/v1/meals/{sid}").status_code == 200
+
+
+@pytest.mark.parametrize("raw", ['{"items": [{"label": "밥", "before_region": {"type": "bbox", "x": NaN, "y": 0, "w": 5, "h": 5}}]}',
+                                 '{"items": [{"label": "밥", "before_region": {"type": "polygon", "points": [[0, 0], [Infinity, 0], [0, 5]]}}]}'])
+def test_nan_or_infinity_never_breaks_the_session(api, raw):  # noqa: F811
+    c = api()
+    sid = c.post("/api/v1/meals/sessions", json={}).json()["session_id"]
+    r = c.post(f"/api/v1/meals/{sid}/items", content=raw, headers={"Content-Type": "application/json"})
+    assert r.status_code == 422, r.text
+    assert c.get(f"/api/v1/meals/{sid}").status_code == 200
+
+
+def test_tiny_region_inside_a_huge_one_is_flagged():
+    tiny = {"type": "bbox", "x": 2000, "y": 1500, "w": 12, "h": 12}
+    huge = {"type": "bbox", "x": 0, "y": 0, "w": 4000, "h": 3000}
+    assert mc.region_shared_fraction(tiny, huge) > 0.9 and mc.region_shared_fraction(huge, tiny) > 0.9

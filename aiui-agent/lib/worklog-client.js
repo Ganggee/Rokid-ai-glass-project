@@ -43,7 +43,7 @@ export function newJournal() { return { clientDraftId: newIdempotencyKey('wld'),
 export const CATS = ['observations', 'actions_completed', 'follow_up_actions', 'actions_unclear'];
 // photo AI candidates (only after an explicit "photo AI" request); never part of the record unless moved to observations
 export const PHOTO_CAT = 'visual_observation_candidates';
-const PROBLEM = /(부족|누락|파손|고장|불량|오염|손상|분실|만료|미작동|깨짐|결함|오작동|이상(?!\s*(없|무))|문제(?!\s*없))/;
+const PROBLEM = /(부족|누락|파손|고장|불량|오염|손상|분실|만료|미작동|깨짐|결함|오작동|빠짐|빠졌|이상(?!\s*(없|무))|문제(?!\s*없))/;
 const NORMAL = /(정상|양호|이상\s*없|문제\s*없|이상\s*무)/;
 // same as worklog_parser.NOT_DONE: a stated "not done" keeps the log in "check needed"
 const NOT_DONE = /(안\s*(했|함|됨|됐|해|된)|못\s*(했|함|해|됨)|(하|되)지\s*(않|못)|않았|못했|미완료|미완|미실시|미조치|완료\s*(안|못|되지)|아직\s*안)/;
