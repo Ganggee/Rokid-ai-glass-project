@@ -1,9 +1,10 @@
 """Pydantic request/response models (OpenAPI is served at /docs)."""
 from __future__ import annotations
 
+import math
 from typing import Annotated, Any, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class ErrorBody(BaseModel):
@@ -152,7 +153,29 @@ class Region(BaseModel):
         if value is not None:
             if len(value) < 3 or any(len(p) != 2 for p in value):
                 raise ValueError("polygon needs >= 3 [x, y] points")
+            if len(value) > MAX_POLYGON_POINTS:
+                raise ValueError(f"polygon has more than {MAX_POLYGON_POINTS} points")
         return value
+
+    @model_validator(mode="after")
+    def _shape(self):
+        """Independent review round 4: a bbox without w/h, a polygon without points, NaN / Infinity or 1e308 were
+        stored and later made analyze (and even GET of the session) fail with HTTP 500. Reject them here (422)."""
+        nums = [v for v in (self.x, self.y, self.w, self.h) if v is not None] + [c for p in self.points or [] for c in p]
+        if any(not math.isfinite(v) or abs(v) > MAX_COORD for v in nums):
+            raise ValueError(f"coordinates must be finite numbers within ±{MAX_COORD:g} px")
+        if self.type == "bbox":
+            if None in (self.x, self.y, self.w, self.h) or self.points is not None:
+                raise ValueError("bbox needs x, y, w, h (and no points)")
+            if self.w <= 0 or self.h <= 0:
+                raise ValueError("bbox w and h must be > 0")
+        elif self.points is None or any(v is not None for v in (self.x, self.y, self.w, self.h)):
+            raise ValueError("polygon needs points (and no x, y, w, h)")
+        return self
+
+
+MAX_COORD = 20000.0        # far beyond any phone / glasses photo (pixels)
+MAX_POLYGON_POINTS = 2000
 
 
 class MealItemIn(BaseModel):
