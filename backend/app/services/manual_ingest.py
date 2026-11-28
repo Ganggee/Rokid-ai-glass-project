@@ -160,9 +160,18 @@ def _norm_line(s: str) -> str:
     return re.sub(r"\d+", "#", unicodedata.normalize("NFKC", s).strip().lower())
 
 
+
+_CIRCLED = {chr(0x2460 + i): f"{i + 1}." for i in range(20)}  # ①..⑳
+
+
+def _circled(text: str) -> str:
+    """Round 4: NFKC turns '③' into '3', which no longer looks like a numbered step, so circled steps vanished
+    from extractive answers. Keep them as '3.' list markers."""
+    return re.sub(r"(?m)^(\s*)([①-⑳])\s*", lambda m: m.group(1) + _CIRCLED[m.group(2)] + " ", text)
+
 def clean_pages(pages: list[str]) -> list[str]:
     """Drop page-number lines and lines repeated at the top/bottom of >= 60 % of pages (headers/footers)."""
-    split = [[ln.rstrip() for ln in unicodedata.normalize("NFKC", p).split("\n")] for p in pages]
+    split = [[ln.rstrip() for ln in unicodedata.normalize("NFKC", _circled(p)).split("\n")] for p in pages]
     counts: dict[str, int] = {}
     nonempty = [i for i, p in enumerate(split) if any(x.strip() for x in p)]
     for i in nonempty:

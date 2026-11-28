@@ -187,3 +187,43 @@ def test_inserted_or_repeated_sentences_fall_back(tmp_path, steps, warning):
 def test_llm_framing_sentence_is_never_shown(tmp_path):
     r = _ask_llm(tmp_path, lambda s0: _reply(s0, ALL4["steps"], answer=OTHER))
     assert r["mode"] == "llm" and OTHER not in r["answer"]
+
+
+# independent review round 4 (unit level: llm_steps with the mock provider)
+class _S:
+    guide_llm_provider = "mock"
+
+    def __init__(self, reply):
+        self.guide_llm_mock_json = json.dumps(reply, ensure_ascii=False)
+
+
+def _hit(cid, content, page=1):
+    return {"chunk_id": cid, "content": content, "document_id": "d", "title": "T", "version": "1", "page": page,
+            "section": "s", "excerpt": content[:40]}
+
+
+def test_llm_is_not_used_when_there_are_no_manual_steps_to_check():
+    hits = [_hit(1, "1. 본체 전원을 끄지 마십시오.\n2. 블루투스 앱을 다시 엽니다.\n3. 본체를 거치대에서 분리합니다.")]
+    reply = {"steps": [{"body": "본체를 거치대에서 분리합니다. 블루투스 앱을 다시 엽니다.", "chunk_ids": [1]}]}
+    steps, _, warn = ga.llm_steps(_S(reply), "블루투스 오류", hits, extractive=[])
+    assert steps is None and any("no_manual_steps_to_check" in w for w in warn)
+
+
+def test_shown_steps_are_the_manual_steps_not_a_lookalike_line():
+    content = "1. 세척수 온도를 <40°C로 맞춥니다.\n2. 1,2번 패드를 분리합니다.\n세척수 온도를 40°C로 맞춥니다."
+    hits = [_hit(1, content), _hit(2, "다른 절의 내용입니다.", page=3)]
+    extractive = ga.steps_from_chunks(hits)
+    assert [e["body"] for e in extractive] == ["세척수 온도를 <40°C로 맞춥니다.", "1,2번 패드를 분리합니다."]
+    reply = {"steps": [{"body": "세척수 온도를 <40°C로 맞춥니다.", "chunk_ids": [1, 2]},
+                       {"body": "1,2번 패드를 분리합니다.", "chunk_ids": [1]}]}
+    steps, _, _ = ga.llm_steps(_S(reply), "세척", hits, extractive=extractive)
+    assert [s["body"] for s in steps] == ["세척수 온도를 <40°C로 맞춥니다.", "1,2번 패드를 분리합니다."]
+    assert all(c["page"] == 1 for s in steps for c in s["citations"])      # the LLM's extra citation is not shown
+    assert ga._grounded("세척수 온도를 40°C로 맞춥니다.", ["세척수 온도를 <40°C로 맞춥니다."]) is False
+    assert ga._grounded("12번 패드를 분리합니다.", ["1,2번 패드를 분리합니다."]) is False
+
+
+def test_circled_step_numbers_survive_ingest():
+    from backend.app.services import manual_ingest as mi
+
+    assert mi._circled("① 전원을 켭니다.\n③ 표시등을 확인합니다.") == "1. 전원을 켭니다.\n3. 표시등을 확인합니다."

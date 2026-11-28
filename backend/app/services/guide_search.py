@@ -100,6 +100,11 @@ def model_conflict(product: dict, model: str | None) -> bool:
 _MODEL_TOKEN = re.compile(r"(?<![a-z0-9])([a-z]{1,3})[\s\-]?(\d{2,4})([a-z]?)(?![a-z0-9])")
 
 
+def named(alias: str, q: str) -> bool:
+    """Alias appears as its own word: 'x100' is not named in 'x1000', '50x100mm' or 'sn x100123' (round 4)."""
+    return re.search(r"(?<![a-z0-9])" + re.escape(alias) + r"(?![a-z0-9])", q) is not None
+
+
 def _model_shape(m: str) -> tuple[str, int] | None:
     x = re.fullmatch(r"([a-z]{1,3})(\d{2,4})[a-z]?", norm_model(m))
     return (x.group(1), len(x.group(2))) if x else None
@@ -120,11 +125,14 @@ def other_model_in_question(question: str, product: dict) -> str | None:
         tok = m.group(1) + m.group(2) + m.group(3)
         if tok == own:
             continue
-        if tok in others or (m.group(1), len(m.group(2))) in shapes:
+        own_shape = _model_shape(product["model"])
+        same_line_longer = own_shape and m.group(1) == own_shape[0] and len(m.group(2)) >= own_shape[1]  # Y2000 vs Y200
+        if tok in others or (m.group(1), len(m.group(2))) in shapes or same_line_longer:
             return tok.upper()
     own_names = set(product["aliases"]) | {product["name"].lower()}
     for p in CATALOG:  # another catalog product named by name (not by a shared family word)
-        if p["product_id"] != product["product_id"] and any(a in q and not any(a in o for o in own_names) for a in p["aliases"]):
+        if p["product_id"] != product["product_id"] and any(named(a, q) and not any(a in o for o in own_names)
+                                                            for a in p["aliases"]):
             return p["model"]
     return None
 
@@ -202,7 +210,7 @@ def search(conn: sqlite3.Connection, question: str, product: dict, *, model: str
 def mentioned_products(question: str) -> tuple[list[dict], list[dict]]:
     """(exact product mentions, family-only mentions without a model)."""
     q = unicodedata.normalize("NFKC", question).lower()
-    exact = [p for p in CATALOG if any(a in q for a in p["aliases"])]
+    exact = [p for p in CATALOG if any(named(a, q) for a in p["aliases"])]
     family = [p for p in CATALOG if p not in exact and any(a in q for a in p["family_aliases"])
               and not any(e["family"] == p["family"] for e in exact)]
     return exact, family

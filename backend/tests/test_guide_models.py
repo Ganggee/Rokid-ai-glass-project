@@ -102,6 +102,8 @@ def test_unapproved_newer_and_inactive_old_versions_are_not_used(tmp_path):
     ("DEMO-Y200", "X200 연결 방법 알려줘", "X200"),        # independent review: different letter prefix, no family word
     ("CARESENS-AIR", "하이카디 m350 부착 순서", "M350"),     # another catalog product named
     ("HICARDI-M350", "DEMO X100 연결", "X100"),
+    ("DEMO-Y200", "Y2000 연결 방법", "Y2000"),              # round 4: was answered as Y200 (substring)
+    ("DEMO-X100", "X1000 연결 방법", "X1000"),
 ])
 def test_other_model_named_in_question_is_detected(pid, q, other):
     assert gs.other_model_in_question(q, gs.by_id(pid)) == other
@@ -113,6 +115,7 @@ def test_other_model_named_in_question_is_detected(pid, q, other):
                                    ("DEMO-X100", "X100 오류 E101이 떠요"), ("DEMO-X100", "X100 배터리 CR2032 교체 방법"),
                                    ("HICARDI-M350", "하이카디 M350 IP67 방수"), ("HICARDI-M350", "M350 M3 나사"),
                                    ("CARESENS-AIR", "케어센스 에어 오류 E02"), ("DR-NOON", "닥터눈 LR44 전지 P100 R134 B12 D-30"),
-                                   ("DEMO-Y200", "Y200 AB1234 부품")])
+                                   ("DEMO-Y200", "Y200 AB1234 부품"),
+                                   ("DEMO-Y200", "Y200 패드 크기 50x100mm"), ("DEMO-Y200", "Y200 SN Y200123 확인")])
 def test_own_model_or_part_number_is_not_a_mismatch(pid, q):
     assert gs.other_model_in_question(q, gs.by_id(pid)) is None

@@ -257,14 +257,14 @@ def meaning_diff(body_sentence: str, source_sentence: str) -> str | None:
     return None
 
 
-_PUNCT = re.compile(r"[\s,!?。·;'\"“”‘’()\[\]{}<>]+")
+_PUNCT = re.compile(r"[\s'\"“”‘’]+")  # round 4: '<', ',', '(', '-' … carry meaning ('<40°C', '1,2번', '- 버튼')
 
 
 def _norm(s: str) -> str:
     """Only spacing and sentence punctuation may differ. Signs, decimals and ranges ('-20', '1.5', '5~35', '1:30',
     '1/2') are part of the text; a '.' is dropped only when it is not between digits."""
     t = _PUNCT.sub("", unicodedata.normalize("NFC", s or "")).lower()
-    return re.sub(r"(?<!\d)\.|\.(?!\d)", "", t)
+    return re.sub(r"[.!?。]+$", "", t)  # only the sentence-final mark may differ
 
 
 def check_meaning(body: str, sources: list[str]) -> tuple[bool, str | None, list[str]]:
@@ -329,7 +329,9 @@ def llm_steps(settings, question: str, hits: list[dict],
     # still change what the wearer does first. The LLM answer is used only when its sentences are EXACTLY the manual
     # steps' sentences, once each, in the manual's order (it may only group them). Anything else -> manual lines.
     want = [_norm(x) for e in (extractive or []) for x in (_sentences(e["body"]) or [e["body"]])]
-    if want and seq != want:
+    if not want:  # round 4: no manual steps to compare with -> nothing the LLM says can be checked
+        return None, None, warnings + ["llm_not_used:no_manual_steps_to_check - manual excerpt shown"]
+    if seq != want:
         extra = [x for x in seq if x not in want]
         missing = [x for x in want if x not in seq]
         if missing:
@@ -341,7 +343,9 @@ def llm_steps(settings, question: str, hits: list[dict],
         if len(seq) != len(set(seq)):
             return None, None, warnings + ["llm_repeated_step - manual lines shown"]
         return None, None, warnings + ["llm_changed_step_order - manual lines shown"]
-    return steps, "", warnings  # the framing sentence is never taken from the LLM
+    # round 4: what is SHOWN is the manual's own steps with their own citations (never the LLM's grouping, matched
+    # text or extra citations): the LLM can only confirm that these steps answer the question.
+    return [dict(e) for e in extractive], "", warnings
 
 
 # ------------------------------------------------------------------ main entry
