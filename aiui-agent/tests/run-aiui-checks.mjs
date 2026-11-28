@@ -91,7 +91,12 @@ function makeRuntime(opts = {}) {
     async availability() { return lm.availability; },
     async create() {
       if (lm.createError) throw new Error(lm.createError);
-      return { async prompt(input) { state.lmPrompts.push(input); return lm.reply || 'YES'; }, destroy() {} };
+      return { async prompt(input) {
+        state.lmPrompts.push(input);
+        if (lm.hang) return new Promise(() => {});
+        if (lm.promptError) throw new Error(lm.promptError);
+        return typeof lm.reply === 'function' ? lm.reply(input) : (lm.reply || 'YES');
+      }, destroy() { state.lmDestroyed = (state.lmDestroyed || 0) + 1; } };
     },
   } } });
   if (opts.tts) {
@@ -356,6 +361,10 @@ if (WITH_SERVER) {
     if (fs.existsSync(path.join(AGENT, 'pages/diary/diary.ink'))) {
       const { diaryScenarios } = await import(pathToFileURL(path.join(here, 'diary-scenarios.mjs')));
       await diaryScenarios({ check, assert, tick, openPage, makeRuntime, ws, backend });
+    }
+    {
+      const { task2Scenarios } = await import(pathToFileURL(path.join(here, 'task2-scenarios.mjs')));
+      await task2Scenarios({ check, assert, tick, openPage, makeRuntime, makeImage, prepareWorkspace, Backend, TOKEN, ROOT, AGENT, tmp, backend, ws });
     }
     {
       const { task1Scenarios } = await import(pathToFileURL(path.join(here, 'task1-scenarios.mjs')));
