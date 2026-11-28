@@ -1,0 +1,34 @@
+# Task 1 — 재고관리 기기 연동 고도화: 진행 기록
+
+브랜치: `feature/task1-inventory-device-integration` (기준: `main` @ 8018690, 2026-11-06).
+지시서: Claude Code 실행 프롬프트 1/4 (과업 1). 과업 2·3·4, `pages/meal`, `pages/diary`는 변경하지 않음.
+
+증거 분류: `BACKEND PASS`(pytest) · `AIUI HARNESS PASS`(공식 bench 로더 + 실제 서버, 렌더링 없음) · `SIMULATOR PASS` · `RV101 PASS` · `NOT VERIFIED`.
+
+## 작업 전 기준선 (2026-11-28)
+- `python3 -m pytest -q` → 213 passed
+- `node aiui-agent/tests/run-aiui-checks.mjs --aiui-repo /tmp/aiui-src/jsar --with-server` → 24/24
+- 문제: Home/재고 화면은 `API_BASE_URL`·`API_TOKEN`이 들어 있으면 실제 연결과 무관하게 `SERVER <host>`로 표시. 오프라인에서도 확인 화면까지 진행됨. 차감 후 Excel 반영 여부를 안경에서 알 수 없음.
+
+## 상태표
+| 항목 | 상태 | 커밋 | 증거 |
+|---|---|---|---|
+| P0-A 연결 상태 판정 (LOCAL/MISCONFIGURED/OFFLINE/AUTH_FAILED/SERVER_ERROR/CONNECTED) | 완료 | 11d7b9b | BACKEND PASS (`test_task1_connection.py`), AIUI HARNESS PASS (TASK1 home ×2) |
+| P0-A 오프라인 차감 차단·완료/실패/미확정 표시·재확인 시 자동 복구 | 완료 | 11d7b9b | AIUI HARNESS PASS (TASK1 offline, uncertain) + 변이 검사 |
+| P0-A E2E 20→19→재진입 19→서버 재기동 19→Excel 19→Excel +5→안경 24, 이력 use 1·adjust 1 | 완료 | 11d7b9b | AIUI HARNESS PASS (TASK1 E2E) |
+| P0-A 연타·재전송·끊김 중복 차감 0 | 완료 | 11d7b9b | AIUI HARNESS PASS (double confirm, lost response, never reached) |
+| P0-B 기기 체크리스트 / 보안 문서 | 진행 예정 | | |
+| P1-A QR→OCR→Vision 후보 | 진행 예정 | | |
+| P1-B Excel 신뢰성 표시·서식 보존 점검 | 진행 예정 | | |
+| P1-C 실사·낮은 재고·유효기간·LOT 평가 | 진행 예정 | | |
+
+## 실기기 검증 필요 (NOT VERIFIED)
+`docs/task1-device-checklist.md` 참조 (작성 예정).
+
+## 다음 세션에서 이어가기
+```bash
+git fetch origin && git checkout feature/task1-inventory-device-integration
+python3 -m pytest -q
+node aiui-agent/tests/run-aiui-checks.mjs --aiui-repo ../AIUI --with-server --python python
+```
+상태표에서 "진행 예정"인 첫 항목부터 이어서 진행.
