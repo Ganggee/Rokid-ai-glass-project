@@ -101,6 +101,24 @@ def test_small_region_inside_a_big_one_is_not_double_counted(api):  # noqa: F811
     assert res["totals_complete"] is False and any("overlap" in w for w in res["warnings"])
 
 
+def test_separate_polygon_regions_are_not_called_overlapping(api):  # noqa: F811
+    """Independent re-review: overlap used polygon bounding boxes, so two triangles splitting one box were excluded."""
+    c = api()
+
+    def items(t):
+        b = t["김치"]["bbox"]
+        x0, y0, x1, y1 = b["x"], b["y"], b["x"] + b["w"], b["y"] + b["h"]
+        tri1 = {"type": "polygon", "points": [[x0, y0], [x1, y0], [x0, y1]]}
+        tri2 = {"type": "polygon", "points": [[x1, y0], [x1, y1], [x0, y1]]}
+        return [{"label": "배추김치", "before_region": tri1, "initial_serving_grams": 50, "serving_source": "user"},
+                {"label": "쌀밥", "before_region": tri2, "initial_serving_grams": 50, "serving_source": "user"}]
+
+    sid, truth = _meal(c, items)
+    res = c.post(f"/api/v1/meals/{sid}/analyze", json={}).json()
+    assert [f["counted_in_totals"] for f in res["foods"]] == [True, True]
+    assert not any("overlap" in w for w in res["warnings"])
+
+
 def test_same_food_in_two_separate_places_is_two_items(api):  # noqa: F811
     c = api()
     sid, truth = _meal(c, lambda t: [
