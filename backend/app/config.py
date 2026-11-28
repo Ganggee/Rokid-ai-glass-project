@@ -65,6 +65,14 @@ class Settings:
     vision_mock_json: str = ""             # provider=mock only: fixed JSON reply (tests / UI demo)
     # Task 1 P1-C
     expiry_warning_days: int = 60
+    # Task 2 P0-A: food NAME candidates from an existing multimodal model (server-side fallback; keys stay here)
+    food_vision_provider: str = "none"     # none | mock | anthropic | openai_compatible
+    food_vision_model: str = "claude-sonnet-5-5"
+    food_vision_api_key: str = ""
+    food_vision_api_url: str = ""          # anthropic: default Messages URL; openai_compatible: required
+    food_vision_timeout_seconds: float = 30.0
+    food_vision_mock_json: str = ""        # provider=mock only (tests / UI demo; results are marked DEMO)
+    food_vision_image_max_side: int = 768
 
 
 def load_settings(env_file: Path | None = None, **overrides) -> Settings:
@@ -98,6 +106,13 @@ def load_settings(env_file: Path | None = None, **overrides) -> Settings:
         vision_timeout_seconds=float(env.get("VISION_TIMEOUT_SECONDS", "20") or 20),
         vision_mock_json=env.get("VISION_MOCK_JSON", ""),
         expiry_warning_days=int(env.get("EXPIRY_WARNING_DAYS", "60") or 60),
+        food_vision_provider=env.get("FOOD_VISION_PROVIDER", "none").strip().lower() or "none",
+        food_vision_model=env.get("FOOD_VISION_MODEL", "claude-sonnet-5-5"),
+        food_vision_api_key=env.get("FOOD_VISION_API_KEY", ""),
+        food_vision_api_url=env.get("FOOD_VISION_API_URL", ""),
+        food_vision_timeout_seconds=float(env.get("FOOD_VISION_TIMEOUT_SECONDS", "30") or 30),
+        food_vision_mock_json=env.get("FOOD_VISION_MOCK_JSON", ""),
+        food_vision_image_max_side=int(env.get("FOOD_VISION_IMAGE_MAX_SIDE", "768") or 768),
     )
     values.update(overrides)
     for key in ("database_path", "upload_dir"):
@@ -111,6 +126,12 @@ def load_settings(env_file: Path | None = None, **overrides) -> Settings:
         raise RuntimeError("INVENTORY_XLSX_MERGE_POLICY must be merge_delta | db_wins | excel_wins")
     if values["vision_provider"] not in ("none", "mock", "anthropic"):
         raise RuntimeError("VISION_PROVIDER must be none | mock | anthropic")
+    if values["food_vision_provider"] not in ("none", "mock", "anthropic", "openai_compatible"):
+        raise RuntimeError("FOOD_VISION_PROVIDER must be none | mock | anthropic | openai_compatible")
+    if values["food_vision_provider"] == "openai_compatible" and not values["food_vision_api_url"]:
+        raise RuntimeError("FOOD_VISION_API_URL is required for FOOD_VISION_PROVIDER=openai_compatible")
+    if not 256 <= int(values["food_vision_image_max_side"]) <= 2048:
+        raise RuntimeError("FOOD_VISION_IMAGE_MAX_SIDE must be 256..2048")
     values["nutrition_csvs"] = tuple(_resolve(p) if isinstance(p, str) else p for p in values["nutrition_csvs"])
     settings = Settings(**values)
     if not settings.api_token:

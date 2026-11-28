@@ -26,6 +26,53 @@ from . import nutrition_lookup
 from .image_io import IncomingImage
 
 ADDED_FOOD_TOLERANCE = 1.15
+LIQUID_CATEGORIES = ("국·탕류", "찌개류", "죽류")
+LIQUID_SUFFIXES = ("국", "탕", "찌개", "전골", "수프", "스프", "죽")
+
+
+def is_liquid(label: str, ref: dict | None) -> bool:
+    """Soup/stew/porridge: the surface area seen from above barely changes until the bowl is nearly empty."""
+    if ref is not None and (ref.get("category") or "") in LIQUID_CATEGORIES:
+        return True
+    return label.strip().endswith(LIQUID_SUFFIXES)
+
+
+def unknown_reason(f: dict) -> str | None:
+    """One machine-readable reason why the HUD shows 'n/a' (first missing step wins)."""
+    if f["estimated_consumed_ratio"] is None:
+        if f.get("liquid_food"):
+            return "liquid_food_area_not_reliable"
+        for w in f["warnings"]:
+            for key in ("no_region_for_item", "before_area_missing", "no_food_detected_in_before_region",
+                        "after_area_larger_than_before", "alignment_failed"):
+                if w.startswith(key):
+                    return key
+        return "comparison_not_trustworthy"
+    if f["estimated_consumed_grams"] is None:
+        return "initial_serving_grams_unknown"
+    if f["kcal"] is None:
+        return "no_verified_nutrition_reference"
+    return None
+
+
+def _bbox_of_region(r: dict | None) -> dict | None:
+    if not r:
+        return None
+    if r.get("type") == "bbox":
+        return r
+    pts = r.get("points") or []
+    if not pts:
+        return None
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    return {"x": min(xs), "y": min(ys), "w": max(xs) - min(xs), "h": max(ys) - min(ys)}
+
+
+def _iou(a: dict, b: dict) -> float:
+    ix = max(0.0, min(a["x"] + a["w"], b["x"] + b["w"]) - max(a["x"], b["x"]))
+    iy = max(0.0, min(a["y"] + a["h"], b["y"] + b["h"]) - max(a["y"], b["y"]))
+    inter = ix * iy
+    union = a["w"] * a["h"] + b["w"] * b["h"] - inter
+    return inter / union if union > 0 else 0.0
 
 
 # ------------------------------------------------------------------ sessions
@@ -147,10 +194,14 @@ def set_items(conn: sqlite3.Connection, sid: str, items: list[dict[str, Any]]) -
             source = it.get("serving_source") or ("user" if it.get("initial_serving_grams") else None)
             conn.execute(
                 """INSERT INTO meal_items(id, session_id, position, label, nutrition_ref_id, initial_serving_grams,
-                   serving_source, before_region, after_region, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                   serving_source, before_region, after_region, created_at, recognition_source, ai_label,
+                   region_source, recognition_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (uuid.uuid4().hex, sid, pos, it["label"].strip(), ref_id, it.get("initial_serving_grams"), source,
                  json.dumps(it["before_region"]) if it.get("before_region") else None,
-                 json.dumps(it["after_region"]) if it.get("after_region") else None, now),
+                 json.dumps(it["after_region"]) if it.get("after_region") else None, now,
+                 it.get("recognition_source") or "manual", it.get("ai_label"),
+                 it.get("region_source") or ("manual_or_detected" if it.get("before_region") else None),
+                 it.get("recognition_id")),
             )
         conn.execute("UPDATE meal_sessions SET updated_at = ? WHERE id = ?", (now, sid))
     return _items(conn, sid)
@@ -293,8 +344,37 @@ def analyze(conn: sqlite3.Connection, upload_dir: Path, sid: str, method: str = 
         warnings.extend(m.warnings)
         if alignment.status != "ok" and m.method == "auto_mask_in_region":
             warnings.append("alignment_failed_same_region_compared_unaligned")
-        foods.append(build_food_result(it["label"], m.before_area_px, m.after_area_px, it.get("initial_serving_grams"),
-                                       it.get("serving_source"), ref, m.method, warnings, assumptions))
+        liquid = is_liquid(it["label"], ref)
+        if liquid:
+            warnings.append("liquid_food_area_not_reliable - the surface seen from above barely shrinks; "
+                            "ratio withheld (record the amount manually)")
+        b_px, a_px = (None, None) if liquid else (m.before_area_px, m.after_area_px)
+        f = build_food_result(it["label"], b_px, a_px, it.get("initial_serving_grams"),
+                              it.get("serving_source"), ref, m.method, warnings, assumptions)
+        if liquid:
+            f["before_mask_area_px"], f["after_mask_area_px"] = _round(m.before_area_px, 0), _round(m.after_area_px, 0)
+            f["warnings"] = [w for w in f["warnings"] if not w.startswith("before_area_missing")]
+        # Task 2: evidence fields (additive)
+        f["food_name"] = it["label"]
+        f["recognition_source"] = it.get("recognition_source") or ("none" if it["label"].startswith("UNLABELED") else "manual")
+        f["ai_label"] = it.get("ai_label")
+        f["region_source"] = it.get("region_source") or ("detected_unlabeled" if it["label"].startswith("UNLABELED")
+                                                          else ("manual_or_detected" if it.get("before_region") else "none"))
+        f["before_area"], f["after_area"] = f["before_mask_area_px"], f["after_mask_area_px"]
+        f["liquid_food"] = liquid
+        if f["recognition_source"] == "demo":
+            f["is_demo"] = True  # label came from the fixed DEMO reply
+        f["_box"] = _bbox_of_region(it.get("before_region"))
+        foods.append(f)
+
+    for i, a in enumerate(foods):  # never merge two foods that share an area: warn and keep both (Task 2 P0-B)
+        for b in foods[i + 1:]:
+            if a["_box"] and b["_box"] and _iou(a["_box"], b["_box"]) > 0.25:
+                a["warnings"].append(f"region_overlaps_with:{b['label']} - counted separately, verify regions")
+                b["warnings"].append(f"region_overlaps_with:{a['label']} - counted separately, verify regions")
+    for f in foods:
+        f.pop("_box", None)
+        f["unknown_reason"] = unknown_reason(f)
 
     def total(key):
         vals = [f[key] for f in foods if f[key] is not None]

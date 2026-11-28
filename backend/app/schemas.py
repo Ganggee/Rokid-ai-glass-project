@@ -164,6 +164,25 @@ class MealItemIn(BaseModel):
     serving_source: Optional[Literal["user", "demo_assumption"]] = None
     before_region: Optional[Region] = None
     after_region: Optional[Region] = None
+    # Task 2 (additive, optional): provenance of the confirmed label
+    recognition_source: Optional[Literal["on_device_vlm", "external_vlm", "manual", "demo"]] = None
+    ai_label: Optional[str] = Field(default=None, max_length=80, description="what the model proposed, if any")
+    region_source: Optional[str] = Field(default=None, max_length=60)
+    recognition_id: Optional[str] = Field(default=None, max_length=64)
+
+
+class RecognizeFoodsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source: Literal["on_device_vlm", "external_vlm", "auto"] = Field(
+        default="auto", description="on_device_vlm: the glasses send the LanguageModel reply (raw_text) or its error "
+        "(device_status); external_vlm/auto: the server calls FOOD_VISION_PROVIDER on the stored before photo")
+    raw_text: Optional[str] = Field(default=None, max_length=20000)
+    device_status: Optional[Literal["MODEL_UNAVAILABLE", "IMAGE_UNSUPPORTED", "PROMPT_ERROR", "TIMEOUT",
+                                    "INVALID_JSON", "REFUSED", "CAMERA_CANCELLED", "UNKNOWN"]] = None
+    latency_ms: Optional[int] = Field(default=None, ge=0, le=600000)
+    model: Optional[str] = Field(default=None, max_length=60)
+    fallback_external: bool = Field(default=True, description="on-device failure -> try the server provider")
 
 
 class MealItemsRequest(BaseModel):

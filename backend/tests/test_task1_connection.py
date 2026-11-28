@@ -98,6 +98,7 @@ def test_v2_database_is_migrated_additively(tmp_path):
     import subprocess
 
     from backend.app.db import connect, init_db
+    from backend.app import models
 
     old_models = subprocess.run(["git", "show", "8018690:backend/app/models.py"], capture_output=True, text=True,
                                 cwd=str(__import__("pathlib").Path(__file__).resolve().parents[2]))
@@ -123,5 +124,5 @@ def test_v2_database_is_migrated_additively(tmp_path):
     assert c.execute("SELECT stock_qty FROM products WHERE product_id='OLD-1'").fetchone()[0] == 7
     assert "low_stock_threshold" in {r[1] for r in c.execute("PRAGMA table_info(products)")}
     assert c.execute("SELECT COUNT(*) FROM device_reports").fetchone()[0] == 0
-    assert c.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0] == "3"
+    assert c.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0] == str(models.SCHEMA_VERSION)
     c.close()

@@ -5,7 +5,7 @@ Schema changes are additive: each statement is idempotent so `init_db` can run
 on every start without losing data.
 """
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_meta (
@@ -255,6 +255,21 @@ CREATE TABLE IF NOT EXISTS device_reports (
     client      TEXT,                -- e.g. aiui-agent 0.2.0 / simulator / rv101 (self-declared)
     detail_json TEXT NOT NULL
 );
+
+-- Task 2 (v4): food-name recognition attempts for a meal session (no image bytes; model text excerpt only).
+-- Deleted with the session. Items keep their own copy of the confirmed label (meal_items.recognition_source).
+CREATE TABLE IF NOT EXISTS meal_recognitions (
+    id          TEXT PRIMARY KEY,
+    session_id  TEXT NOT NULL REFERENCES meal_sessions(id) ON DELETE CASCADE,
+    source      TEXT NOT NULL,       -- on_device_vlm | external_vlm | demo
+    provider    TEXT,
+    status      TEXT NOT NULL,       -- ok | no_food | invalid_json | refused | image_unsupported | ...
+    latency_ms  INTEGER,
+    result_json TEXT NOT NULL,
+    raw_excerpt TEXT,                -- first 1000 chars of the model reply (debugging; no image)
+    created_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_meal_recognitions_session ON meal_recognitions(session_id, created_at);
 """
 
 
@@ -282,5 +297,12 @@ MIGRATION_COLUMNS = {
     # Task 1 (v3): per-product low-stock alert threshold (NULL = no alert). Additive only.
     "products": [
         ("low_stock_threshold", "INTEGER"),
+    ],
+    # Task 2 (v4): where a confirmed food label came from and what the model originally proposed
+    "meal_items": [
+        ("recognition_source", "TEXT"),  # on_device_vlm | external_vlm | manual | demo
+        ("ai_label", "TEXT"),
+        ("region_source", "TEXT"),
+        ("recognition_id", "TEXT"),
     ],
 }
