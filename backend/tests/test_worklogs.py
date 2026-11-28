@@ -422,3 +422,44 @@ def test_e2e_demo_utterance_photo_confirm_restart_export(tmp_path):
         csvb = c2.get("/api/v1/worklogs/export?format=csv").content.decode("utf-8-sig")
         assert "케어센스 센서 2개 부족" in csvb and "내일 보충 필요" in csvb
         assert c2.get("/api/v1/worklogs/export?format=xlsx").status_code == 200
+
+
+def test_admin_page_has_no_data_and_needs_token_for_everything(api):
+    c, s = api()
+    w = draft(c)["id"]
+    say(c, w)
+    confirm(c, w, preview(c, w))
+    html = c.get("/admin/worklogs", headers={"Authorization": ""})
+    assert html.status_code == 200 and html.headers["cache-control"] == "no-store"
+    assert w not in html.text and "케어센스 센서 2개 부족" not in html.text          # no data in the HTML
+    assert "sessionStorage" in html.text and "/api/v1/worklogs" in html.text
+    for path in ("/api/v1/worklogs", f"/api/v1/worklogs/{w}", "/api/v1/worklogs/export?format=csv"):
+        assert c.get(path, headers={"Authorization": ""}).status_code == 401
+
+
+def test_access_log_keeps_no_bodies(api):
+    from backend.app.db import connect
+
+    c, s = api()
+    w = draft(c)["id"]
+    say(c, w, "비밀 메모 케어센스 센서 2개 부족")
+    conn = connect(s.database_path)
+    try:
+        dump = " ".join(str(tuple(r)) for r in conn.execute("SELECT * FROM api_logs").fetchall())
+    finally:
+        conn.close()
+    assert "비밀 메모" not in dump and TOKEN not in dump
+
+
+def test_purge_script_dry_run(tmp_path, monkeypatch, capsys):
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+    import purge_worklogs
+
+    monkeypatch.setenv("API_TOKEN", TOKEN)
+    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "p.sqlite3"))
+    monkeypatch.setenv("UPLOAD_DIR", str(tmp_path / "u"))
+    assert purge_worklogs.main([]) == 0
+    assert '"dry_run": true' in capsys.readouterr().out

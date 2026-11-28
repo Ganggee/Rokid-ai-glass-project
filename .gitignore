@@ -14,6 +14,14 @@ reports/
 backend/data/
 backend/uploads/
 
+# Task 4: exported work logs (may contain real notes/photos) - never commit
+worklogs-*.csv
+worklogs-*.xlsx
+worklogs-*.zip
+worklogs-*.pdf
+worklogs.csv
+worklogs.xlsx
+
 # Real inventory files dropped in by users (sample-data/*_demo.* are tracked)
 sample-data/real/
 *.xlsx
