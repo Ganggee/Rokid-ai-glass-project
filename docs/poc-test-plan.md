@@ -69,3 +69,14 @@ Simulator / 실기기 (사용자):
 | X3 | Excel에서 재고 +10 저장(AUTO_APPLY=true) | 서버 재고 +10, `adjust`(excel_sync) 1건 | |
 | X4 | Excel을 열어둔 채 안경에서 사용 | `/use` 성공, status `pending_locked`; 닫으면 반영 | |
 | X5 | 두 PC에서 동시 수정 → `inventory (1).xlsx` 생성 | status 경고, 충돌 사본은 반영 안 됨 | |
+
+## 6. Task 1 고도화 항목 (2026-11-28)
+자동 (개발 PC / CI):
+```powershell
+python -m pytest backend\tests -q            # test_task1_connection / _recognition / _excel_reliability / _ops 포함
+node aiui-agent\tests\run-aiui-checks.mjs --aiui-repo ..\AIUI --with-server --python python   # TASK1 시나리오 포함
+```
+수동 (사용자):
+- 실기기·Simulator: [task1-device-checklist.md](task1-device-checklist.md)의 C1–C5, U1–U9, D1–D7, Q1–Q3.
+- 클라우드 드라이브 Excel: [task1-excel-drive-test-plan.md](task1-excel-drive-test-plan.md)의 D1–D10 (**시험용 사본만**).
+- 실사 모드: 상세 → 재고 실사 → 숫자 말하기("18개") → 실사 반영 → 확인. 차이 0이면 기록 없음, 다른 사람이 그 사이 사용하면 새 차이로 다시 확인.

@@ -10,6 +10,11 @@
 - `node aiui-agent/tests/run-aiui-checks.mjs --aiui-repo /tmp/aiui-src/jsar --with-server` → 24/24
 - 문제: Home/재고 화면은 `API_BASE_URL`·`API_TOKEN`이 들어 있으면 실제 연결과 무관하게 `SERVER <host>`로 표시. 오프라인에서도 확인 화면까지 진행됨. 차감 후 Excel 반영 여부를 안경에서 알 수 없음.
 
+## 작업 후 (2026-11-28, 03efe15 이후)
+- `python3 -m pytest backend/tests -q` → 251 passed (+38)
+- `node aiui-agent/tests/run-aiui-checks.mjs --aiui-repo /tmp/aiui-src/jsar --with-server` → 42/42 (+18 TASK1)
+- `pages/meal`, `pages/diary` 변경 없음 (`git diff origin/main -- aiui-agent/pages/meal aiui-agent/pages/diary` 비어 있음)
+
 ## 상태표
 | 항목 | 상태 | 커밋 | 증거 |
 |---|---|---|---|
@@ -25,13 +30,13 @@
 | P1-A Vision 3단계(선택): none/mock/anthropic, 카탈로그 내 ID만·최대 3개·확신도·근거, 실패 시 수동 목록 | 완료(anthropic은 NOT VERIFIED) | 505b0bc | BACKEND PASS, AIUI HARNESS PASS (mock) |
 | P1-A 사용자 선택 기록 `recognition-feedback` (selected/rejected/manual_fallback) | 완료 | 505b0bc | BACKEND PASS, AIUI HARNESS PASS |
 | P1-A 기기 AI(LanguageModel) 이미지 입력 점검 버튼 | 완료(실기기 NOT VERIFIED) | 505b0bc | AIUI HARNESS PASS (mock) |
-| P1-B 비보존 내용(서식·추가 시트/열·수식·메모·병합 등) 감지 → 교체 직전 백업(최근 20개) → 알림·확인, 미리보기에서 사전 경고 | 완료 | (P1-B) | BACKEND PASS `test_task1_excel_reliability.py` (로컬 디스크) |
-| P1-B 관리 화면 표시: 잠금·내보내기 지연(초)·충돌·양쪽 병합·오류 행·수식 오류·충돌 사본·미보존 | 완료 | (P1-B) | BACKEND PASS |
-| P1-B OneDrive/Google Drive 실측 계획 `docs/task1-excel-drive-test-plan.md` | 문서 완료, 실측 NOT VERIFIED | (P1-B) | 문서 |
-| P1-C 실사 모드: 세기(±1/±10/음성 숫자) → 차이 → 확인 → `adjust`(stock_count) 1건, 연타·재전송 1회, 실사 중 사용이 있으면 409 후 새 차이 재확인 | 완료 | (P1-C) | BACKEND PASS `test_task1_ops.py` (+변이 검사), AIUI HARNESS PASS (TASK1 count ×3) |
-| P1-C 낮은 재고 기준·유효기간 경고·LOT 조회·상세 화면 상태 줄 | 완료 | (P1-C) | BACKEND PASS, AIUI HARNESS PASS (TASK1 detail) |
-| P1-C 보고서 `GET /report` (거래·실사·알림·인식 결과·사용자 선택 비율, 정확도 아님) | 완료 | (P1-C) | BACKEND PASS |
-| P1-C 다중 LOT 평가 `docs/task1-lot-evaluation.md` — **다중 LOT 미지원**, 설계안만 | 문서 | (P1-C) | 문서 |
+| P1-B 비보존 내용(서식·추가 시트/열·수식·메모·병합 등) 감지 → 교체 직전 백업(최근 20개) → 알림·확인, 미리보기에서 사전 경고 | 완료 | 8ba700f | BACKEND PASS `test_task1_excel_reliability.py` (로컬 디스크) |
+| P1-B 관리 화면 표시: 잠금·내보내기 지연(초)·충돌·양쪽 병합·오류 행·수식 오류·충돌 사본·미보존 | 완료 | 8ba700f | BACKEND PASS |
+| P1-B OneDrive/Google Drive 실측 계획 `docs/task1-excel-drive-test-plan.md` | 문서 완료, 실측 NOT VERIFIED | 8ba700f | 문서 |
+| P1-C 실사 모드: 세기(±1/±10/음성 숫자) → 차이 → 확인 → `adjust`(stock_count) 1건, 연타·재전송 1회, 실사 중 사용이 있으면 409 후 새 차이 재확인 | 완료 | 03efe15 | BACKEND PASS `test_task1_ops.py` (+변이 검사), AIUI HARNESS PASS (TASK1 count ×3) |
+| P1-C 낮은 재고 기준·유효기간 경고·LOT 조회·상세 화면 상태 줄 | 완료 | 03efe15 | BACKEND PASS, AIUI HARNESS PASS (TASK1 detail) |
+| P1-C 보고서 `GET /report` (거래·실사·알림·인식 결과·사용자 선택 비율, 정확도 아님) | 완료 | 03efe15 | BACKEND PASS |
+| P1-C 다중 LOT 평가 `docs/task1-lot-evaluation.md` — **다중 LOT 미지원**, 설계안만 | 문서 | 03efe15 | 문서 |
 
 ## 알려진 제약 (숨기지 않음)
 - Excel 내보내기는 서식·추가 시트·추가 열·수식·메모·병합을 유지하지 않음 → 교체 직전 백업 + 관리 화면 알림 (`docs/task1-excel-drive-test-plan.md` 1절).
