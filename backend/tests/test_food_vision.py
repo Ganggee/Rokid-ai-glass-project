@@ -367,3 +367,9 @@ def test_deeply_nested_reply_is_invalid_json_not_a_crash():
     """Independent review round 5: a 100k-deep model reply raised RecursionError (HTTP 500)."""
     with pytest.raises(ValueError):
         fv._extract_json("[" * 100000 + "]" * 100000)
+
+
+
+@pytest.mark.parametrize("box", [[10 ** 400, 0, 0.1, 0.1], {"x": 10 ** 400, "y": 0, "w": 0.1, "h": 0.1}, ["nan", 0, 0.1, 0.1]])
+def test_huge_or_nan_box_is_dropped_not_a_crash(box):
+    assert fv._bbox(box) == (None, "bbox_unreadable_dropped")
