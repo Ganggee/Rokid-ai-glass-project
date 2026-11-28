@@ -331,9 +331,12 @@ def test_prompt_injection_text_is_quarantined(api):
 
 
 # ------------------------------------------------------------------ optional LLM
+# pre-merge review RAG-01: the LLM may reword but must cover every manual step (a 2-of-4 answer now falls back)
 GOOD = {"answerable": True, "answer": "블루투스와 거리부터 확인합니다.",
         "steps": [{"title": "블루투스", "body": "휴대폰의 블루투스가 켜져 있는지 확인합니다.", "chunk_ids": []},
-                  {"title": "거리", "body": "본체와 휴대폰의 거리를 1미터 이내로 둡니다.", "chunk_ids": []}]}
+                  {"title": "거리", "body": "본체와 휴대폰의 거리를 1미터 이내로 둡니다.", "chunk_ids": []},
+                  {"title": "재시작", "body": "본체 전원을 끄고 10초 후 다시 켭니다.", "chunk_ids": []},
+                  {"title": "문의", "body": "그래도 연결되지 않으면 담당자에게 문의합니다.", "chunk_ids": []}]}
 
 
 def _chunk_id(s, page=5):
@@ -354,8 +357,19 @@ def test_llm_grounded_steps_used(tmp_path):
     c, s = _app(tmp_path, guide_llm_provider="mock", guide_llm_mock_json=json.dumps(good, ensure_ascii=False))
     with c:
         r = ask(c, "연결이 안 될 때 어디부터 점검해?")
-    assert r["mode"] == "llm" and r["model_used"] == "llm:mock" and len(r["steps"]) == 2
+    assert r["mode"] == "llm" and r["model_used"] == "llm:mock" and len(r["steps"]) == 4
     assert r["steps"][1]["citations"][0]["page"] == 5 and r["answer"] == "블루투스와 거리부터 확인합니다."
+
+
+def test_llm_partial_answer_falls_back(tmp_path):
+    c0, s0 = _app(tmp_path)
+    cid = _chunk_id(s0)
+    two = {"answer": "x", "steps": [{**st, "chunk_ids": [cid]} for st in GOOD["steps"][:2]]}
+    c, s = _app(tmp_path, guide_llm_provider="mock", guide_llm_mock_json=json.dumps(two, ensure_ascii=False))
+    with c:
+        r = ask(c, "연결이 안 될 때 어디부터 점검해?")
+    assert r["mode"] == "extractive" and len(r["steps"]) == 4
+    assert any(w.startswith("llm_omitted") for w in r["warnings"]), r["warnings"]
 
 
 @pytest.mark.parametrize("reply,warning", [
