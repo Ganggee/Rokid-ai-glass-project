@@ -222,7 +222,7 @@ def structure_preview(conn, settings, wid: str, *, mode: str = "rules", llm_text
     base = worklog_parser.structure(text, today=today(settings), conn=conn, location=r["location_text"],
                                     assignee=r["assignee_text"], products_text=r["products_text"], work_date=r["work_date"],
                                     work_date_source=r["work_date_source"], photo_ids=photo_ids,
-                                    is_demo=bool(r["is_demo"]))
+                                    is_demo=bool(r["is_demo"]), mark_done=settings.worklog_rules_mark_done)
     preview = base
     if mode in ("llm", "auto", "device_llm"):
         from . import worklog_llm

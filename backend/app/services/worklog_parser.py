@@ -60,7 +60,8 @@ DONE_END = re.compile(r"(" + "|".join(ACTION_STEMS) + r")(을|를|은|는|도|�
 _STEMS = "|".join(ACTION_STEMS)
 # round 5 (independent review): a state or a partial / wrong result is not a completed action - '미연결됨', '미교체함',
 # '잘못 연결됨', '거꾸로 부착됨', '덜 충전됨', '반쯤 교체함', '2개만교체함', '50%만 충전됨', '교체 안하고', '못하고'
-NOT_RIGHT = re.compile(r"(미\s*(" + _STEMS + r")|잘못|거꾸로|반대로|느슨|헐겁|덜\s|반쯤|[0-9가-힣%]만\s*(" + _STEMS + r")|"
+NOT_RIGHT = re.compile(r"((?<![가-힣])미\s*(" + _STEMS + r")|잘못|거꾸로|반대로|느슨|헐겁|덜\s|반쯤|"
+                       r"(\d+\s*(개|%|장|매|팩)?|일부|반|하나)만\s*(" + _STEMS + r")|"
                        r"(?<![가-힣])(안|못)\s*하(고|지|여|였))")
 CONTEXT_STEMS = ("확인", "점검", "방문", "운영", "교육", "참석", "진행")
 PROBLEM = ("부족", "누락", "파손", "고장", "불량", "오염", "손상", "분실", "만료", "미작동", "깨짐", "찢어", "결함", "오작동",
@@ -197,12 +198,20 @@ def _work_type(text: str) -> tuple[str, str | None]:
 def structure(transcript: str, *, today: date, conn: sqlite3.Connection | None = None, location: str | None = None,
               assignee: str | None = None, products_text: str | None = None, work_date: str | None = None,
               work_date_source: str = "server_default", photo_ids: list[str] | None = None,
-              is_demo: bool = True) -> dict[str, Any]:
+              is_demo: bool = True, mark_done: bool = False) -> dict[str, Any]:
+    """mark_done=False (default, WORKLOG_RULES_MARK_DONE=false): the rules never record an action as COMPLETED.
+    Pre-merge review, five independent review rounds: every rule set still let some Korean wording of a not-done,
+    partial or wrong result ('센서 안 연결했음', '오연결했음', '50% 충전했음') through as done. A clause the rules
+    would call completed goes to 'completion unclear' word for word; only the person marks it done on the HUD or
+    admin page. mark_done=True keeps the earlier automatic marking (known misclassification risk)."""
     text = normalize_numbers(re.sub(r"\s+", " ", transcript or "").strip())
     buckets: dict[str, list[str]] = {"observation": [], "completed": [], "follow_up": [], "unclear": [], "context": []}
     for clause in _split(text):
         kind = classify(clause)
-        cleaned = _clean(clause)
+        if kind == "completed" and not mark_done:
+            kind, cleaned = "unclear", re.sub(r"\s+", " ", clause).strip()  # exactly as said
+        else:
+            cleaned = _clean(clause)
         if cleaned and cleaned not in buckets[kind]:
             buckets[kind].append(cleaned[:200])
     products, product_ids = _products(conn, text, products_text)
