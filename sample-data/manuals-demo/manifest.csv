@@ -1,0 +1,4 @@
+product_id,model,manual_title,version,revision_date,language,source_kind,approval_status,file_path,sha256
+DEMO-X100,X100,DEMO 가상 장치 X100 사용설명서,1.0,2026-01-10,ko,demo_fixture,demo,demo-x100-manual-v1.0.md,
+DEMO-X100,X100,DEMO 가상 장치 X100 빠른 시작 안내,1.0,2026-02-01,ko,demo_fixture,demo,demo-x100-quickstart-v1.0.md,
+DEMO-Y200,Y200,DEMO 가상 장치 Y200 사용설명서,1.0,2026-01-20,ko,demo_fixture,demo,demo-y200-manual-v1.0.md,

@@ -1,3 +1,7 @@
+# Task 3: real (company) manuals and any extracted text - NEVER commit (public repo)
+private/
+*.manual.pdf
+
 # --- secrets / environment ---
 .env
 .env.*

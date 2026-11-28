@@ -122,13 +122,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     from .routers import inventory
 
-    from .routers import admin, admin_worklogs, meal_logs, meals, nutrition, worklogs
+    from .routers import admin, admin_worklogs, guides, meal_logs, meals, nutrition, worklogs
 
     app.include_router(inventory.router)
     app.include_router(meals.router)
     app.include_router(meal_logs.router)
     app.include_router(nutrition.router)
     app.include_router(worklogs.router)
+    app.include_router(guides.router)
     app.include_router(admin.router)
     app.include_router(admin_worklogs.router)
     return app

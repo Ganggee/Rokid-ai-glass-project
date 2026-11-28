@@ -326,3 +326,24 @@ class WorklogPhotoRemove(BaseModel):
 
     confirmed: bool = False
     reason: Optional[str] = Field(default=None, max_length=200)
+
+
+# ---------------------------------------------------------------- Task 3: user-guide RAG
+class GuideSearchIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    question: str = Field(min_length=1, max_length=500)
+    product_id: str = Field(min_length=2, max_length=40)
+    model: Optional[str] = Field(default=None, max_length=40)
+    manual_version: Optional[str] = Field(default=None, max_length=20)
+    limit: int = Field(default=5, ge=1, le=20)
+
+
+class GuideAskIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    question: str = Field(min_length=1, max_length=500, description="the question is not stored (hash only)")
+    product_id: Optional[str] = Field(default=None, max_length=40, description="omit -> detected from the question or asked")
+    model: Optional[str] = Field(default=None, max_length=40)
+    manual_version: Optional[str] = Field(default=None, max_length=20)
+    use_llm: bool = Field(default=True, description="false = extractive (manual lines only) even if a provider is set")

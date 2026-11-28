@@ -1,0 +1,21 @@
+# Task 3 — 의료기기 사용가이드 RAG: 진행 기록
+
+브랜치 `feature/task3-medical-device-rag` — Task 4 브랜치(d21aeb0) 위에 쌓음(홈 메뉴·스키마 번호 충돌 방지). 병합 순서 #2 → #3 → #4 → 이 PR.
+증거 분류: `UNIT PASS` · `API E2E PASS` · `AIUI HARNESS PASS` · `SIMULATOR PASS` · `RV101 PASS` · `NOT VERIFIED`.
+
+## 문서 준비 상태 (2026-11-28 확인)
+- 저장소·작업 환경에 **공식 매뉴얼 PDF 없음**(하이카디 M350 / 케어센스 에어 / 닥터눈). 만들거나 웹에서 가져오지 않음.
+- 그래서 실제 제품 질문은 모두 `no_approved_manual`("승인된 문서 없음"). RAG 로직은 DEMO 가상 장치(X100, Y200) 문서로만 검증.
+- 사용자 제공 양식: `docs/task3-manual-input-template.csv`.
+
+## 기준선
+- Task 4 브랜치 d21aeb0: pytest 319 passed, AIUI 하네스 58/58
+
+## 상태표
+| 단계 | 항목 | 상태 | 커밋 | 증거 |
+|---|---|---|---|---|
+| P0-1 | schema v6(manual_documents / manual_chunks / manual_ingest_events / guide_queries, additive) | 완료 | (P0) | UNIT PASS |
+| P0-1 | 인덱서: PDF(pypdf)·텍스트, 페이지 보존, 머리말/꼬리말·쪽번호 제거, 장/절·페이지 경계 청크, 중복(SHA) 1건, 새 버전 교체(이전본 보존·비활성), 오래된 판 비활성, 누락 페이지 기록, 텍스트 없는 PDF = ocr_required(성공 처리 안 함), 선택 OCR, 지시문 격리 | 완료 | (P0) | UNIT PASS `test_guides.py` |
+| P0-1 | 검색: 제품·모델·버전 필터 후 키워드/BM25(조사 제거 + 한글 2-gram), 문서명·버전·페이지·발췌 반환 | 완료 | (P0) | API E2E PASS |
+| P0-2 | 답변: 제품 확인(모호/불일치/미선택), 범위 밖(의료·위험 요청), 승인 문서 없음, 매뉴얼에 없음, 추출형 단계(매뉴얼 문장 그대로 + 페이지), 경고문 원문 유지, 충돌 문서 경고(한 문서만 사용), 선택 LLM(근거 검사·폴백·외부 전송 승인 필요) | 완료 | (P0) | API E2E PASS + 변이 검사 |
+| P0-3 | AIUI 가이드 화면 + 음성 | 진행 예정 | | |
