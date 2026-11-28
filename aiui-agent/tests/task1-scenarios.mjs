@@ -275,7 +275,8 @@ export async function task1Scenarios(ctx) {
       assert(r.low_stock_threshold === 1000, 'threshold set');
       const p = await openPage(ws, INV, makeRuntime());
       await p.call('selectProduct', { id: 'HICARDI-PATCH' });
-      await tick(50);
+      // the status line arrives from a second request; a fixed 50 ms wait failed once on a slow CI runner (f66e152)
+      await until(() => Boolean(p.data().statusLine), 5000);
       assert(/재고 부족|Low stock/.test(p.data().statusLine) && /2027-09-30/.test(p.data().statusLine), 'line: ' + p.data().statusLine);
       await be.stop();
       await p.call('onNetworkStatus', { online: false });
