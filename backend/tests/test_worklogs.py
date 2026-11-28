@@ -487,6 +487,23 @@ def test_not_done_is_never_recorded_as_done(text, obs, done, todo):
         assert r["status"] == "확인 필요"
 
 
+# independent review round 2: more ways of saying "not done" / "not sure it was done"
+@pytest.mark.parametrize("text", ["센서 교체 실패했음", "교체 불가했음", "교체는 생략했음", "교체를 깜빡했음", "교체 없이 점검만 했음",
+                                  "교체 취소했음", "교체 연기했음", "교체는 고객이 거부했음", "교체하지 말라고 했음",
+                                  "교체했다고 들었음", "교체 완료 여부 모름", "교체 완료라고 했는데 아님"])
+def test_failed_skipped_refused_or_hearsay_is_never_done(text):
+    r = wp.structure(text, today=date(2026, 11, 29), work_date="2026-11-29")
+    assert r["actions_completed"] == [] and r["status"] == "확인 필요", r
+    kept = r["observations"] + r["actions_unclear"]
+    assert " ".join(kept).replace(" ", "") == text.replace(" ", ""), kept      # wording kept, ending included
+
+
+@pytest.mark.parametrize("text,kind", [("이상 없이 정상 작동", "observation"), ("LED 깜빡임 확인", "context"),
+                                       ("연기 냄새 없음 정상", "observation"), ("센서 교체했음", "completed")])
+def test_not_done_words_do_not_misfire(text, kind):
+    assert wp.classify(text) == kind
+
+
 # ------------------------------------------------------------------ pre-merge review WORKLOG-01: attached != analysed
 PHOTO_REPLY = {"labels_seen": ["CareSens Air DEMO KIT", "LOT DEMO-01"], "product_names_seen": ["케어센스 에어"],
                "visible_state": ["상자 열림", "센서 교체 완료됨", "고장 원인은 낙하"], "privacy_issue": False}

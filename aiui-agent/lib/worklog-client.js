@@ -48,8 +48,12 @@ const NORMAL = /(정상|양호|이상\s*없|문제\s*없|이상\s*무)/;
 // same as worklog_parser.NOT_DONE: a stated "not done" keeps the log in "check needed"
 const NOT_DONE = /(안\s*(했|함|됨|됐|해|된)|못\s*(했|함|해|됨)|(하|되)지\s*(않|못)|않았|못했|미완료|미완|미실시|미조치|완료\s*(안|못|되지)|아직\s*안)/;
 
+// same as worklog_parser.NOT_DONE_2 (failed / skipped / refused / postponed / told not to)
+const NOT_DONE_2 = /(실패|불가|생략|깜[빡박]\s*(했|함|잊)|빠뜨|(교체|보충|수리|세척|충전|설치|조치|교환|부착|연결)\s*없이|취소|연기\s*(했|함|됨|하기로)|미뤘|미룸|거부|거절|말라|말래|아님|아니었|않음|중단|포기)/;
+
 export function statusOf(s) {
-  if (s.follow_up_actions.length || s.actions_unclear.length || s.observations.some((o) => PROBLEM.test(o) || NOT_DONE.test(o))) return '확인 필요';
+  if (s.follow_up_actions.length || s.actions_unclear.length
+    || s.observations.some((o) => PROBLEM.test(o) || NOT_DONE.test(o) || NOT_DONE_2.test(o))) return '확인 필요';
   if (s.actions_completed.length) return '조치 완료';
   if (s.observations.length && s.observations.every((o) => NORMAL.test(o))) return '정상';
   return '기록';
