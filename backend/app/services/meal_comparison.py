@@ -76,13 +76,41 @@ def _iou(a: dict, b: dict) -> float:
     return inter / union if union > 0 else 0.0
 
 
-def _shared_fraction(a: dict, b: dict) -> float:
-    """Share of the SMALLER box that lies inside the other. IoU missed a small region drawn inside a big one
-    (independent review: kimchi inside a 3x box gave IoU 0.11 and both were summed)."""
-    ix = max(0.0, min(a["x"] + a["w"], b["x"] + b["w"]) - max(a["x"], b["x"]))
-    iy = max(0.0, min(a["y"] + a["h"], b["y"] + b["h"]) - max(a["y"], b["y"]))
-    small = min(a["w"] * a["h"], b["w"] * b["h"])
-    return ix * iy / small if small > 0 else 0.0
+def _shape_points(r: dict) -> list[list[float]] | None:
+    if r.get("type") == "bbox":
+        x, y, w, h = r["x"], r["y"], r["w"], r["h"]
+        return [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]
+    pts = r.get("points") or []
+    return pts if len(pts) >= 3 else None
+
+
+def region_shared_fraction(ra: dict | None, rb: dict | None) -> float:
+    """Share of the SMALLER region inside the other, using the drawn shapes (rectangle or polygon), not their
+    bounding boxes. Independent re-review: two triangles splitting one box, or an L-shape beside a box, have
+    overlapping bounding boxes but share no food, and were wrongly excluded from the totals."""
+    a, b = (_shape_points(ra) if ra else None), (_shape_points(rb) if rb else None)
+    if not a or not b:
+        return 0.0
+    import cv2
+    import numpy as np
+
+    pts = np.array(a + b, dtype=np.float64)
+    x0, y0 = np.floor(pts.min(axis=0)).astype(int)
+    x1, y1 = np.ceil(pts.max(axis=0)).astype(int)
+    scale = min(1.0, 1024.0 / max(1, x1 - x0, y1 - y0))  # bounded canvas
+    shape = (int((y1 - y0) * scale) + 2, int((x1 - x0) * scale) + 2)
+
+    def mask(poly):
+        m = np.zeros(shape, np.uint8)
+        q = np.round((np.array(poly, dtype=np.float64) - [x0, y0]) * scale).astype(np.int32)
+        cv2.fillPoly(m, [q], 1)
+        return m
+
+    ma, mb = mask(a), mask(b)
+    small = min(int(ma.sum()), int(mb.sum()))
+    # edge pixels are shared by touching shapes; erode the intersection by one pixel so touching != overlapping
+    inter = cv2.erode((ma & mb), np.ones((3, 3), np.uint8)).sum()
+    return float(inter) / small if small > 0 else 0.0
 
 
 # ------------------------------------------------------------------ sessions
@@ -394,14 +422,14 @@ def analyze(conn: sqlite3.Connection, upload_dir: Path, sid: str, method: str = 
         f["liquid_food"] = liquid
         if f["recognition_source"] == "demo":
             f["is_demo"] = True  # label came from the fixed DEMO reply
-        f["_box"] = _bbox_of_region(it.get("before_region"))
+        f["_box"] = it.get("before_region") or None
         foods.append(f)
 
     overlapping: set[int] = set()
     for i, a in enumerate(foods):  # never merge two foods that share an area: warn and keep both (Task 2 P0-B)
         for j in range(i + 1, len(foods)):
             b = foods[j]
-            if a["_box"] and b["_box"] and _shared_fraction(a["_box"], b["_box"]) > 0.25:
+            if a["_box"] and b["_box"] and region_shared_fraction(a["_box"], b["_box"]) > 0.25:
                 a["warnings"].append(f"region_overlaps_with:{b['label']} - counted separately, verify regions")
                 b["warnings"].append(f"region_overlaps_with:{a['label']} - counted separately, verify regions")
                 overlapping |= {i, j}
