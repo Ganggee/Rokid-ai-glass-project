@@ -41,7 +41,7 @@ export function hudScreens(res, t) {
 
 const REASONS = {
   product_required: 'gdProductRequired', model_ambiguous: 'gdModelAmbiguous', product_ambiguous: 'gdProductRequired',
-  product_mismatch: 'gdMismatch', no_approved_manual: 'gdNoManual', not_in_manual: 'gdNotInManual',
+  product_mismatch: 'gdMismatch', model_mismatch: 'gdModelMismatch', no_approved_manual: 'gdNoManual', not_in_manual: 'gdNotInManual',
   out_of_scope_medical: 'gdOutOfScope', unsafe_request: 'gdUnsafe', unknown_product: 'gdProductRequired',
 };
 

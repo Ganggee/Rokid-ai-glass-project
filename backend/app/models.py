@@ -5,7 +5,7 @@ Schema changes are additive: each statement is idempotent so `init_db` can run
 on every start without losing data.
 """
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_meta (
@@ -430,6 +430,10 @@ MIGRATION_COLUMNS = {
         ("low_stock_threshold", "INTEGER"),
     ],
     # Task 2 (v4): where a confirmed food label came from and what the model originally proposed
+    # pre-merge review RAG-03 (v7): per-page extraction warnings (table / multi-column / image-based / little text)
+    "manual_documents": [
+        ("layout_flags", "TEXT"),
+    ],
     "meal_items": [
         ("recognition_source", "TEXT"),  # on_device_vlm | external_vlm | manual | demo
         ("ai_label", "TEXT"),

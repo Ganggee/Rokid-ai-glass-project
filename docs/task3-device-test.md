@@ -15,6 +15,10 @@ python -m uvicorn backend.app.main:create_app --factory --host 0.0.0.0 --port 80
 ## 1. 실제 매뉴얼 등록 (사용자 작업)
 1. `docs/task3-manual-input-template.csv`를 `private/manuals/manifest.csv`로 복사, PDF를 `private/manuals/<제품>/`에 둠(Git에 올리지 않음).
 2. 제목·버전·개정일은 **문서 표지에 적힌 그대로**. 처음에는 `approval_status=pending`.
+   `model`은 카탈로그 모델과 같아야 합니다(HICARDI-M350=`M350`, CARESENS-AIR=`CareSens Air`, DR-NOON=`Dr.Noon`; 대소문자·공백·`-`는 무시).
+   다른 모델이면 `MODEL_MISMATCH`로 거부됩니다 — 모델마다 `backend/app/services/guide_search.py` `CATALOG`에 별도 product_id를 먼저 추가하세요.
+3-1. 승인 전에 추출 확인: `python scripts/verify_manual.py --pdf <파일> --expect-model <모델> --expect-version <판> --expect <페이지별 확인 문구.csv>`.
+   표·다단·그림 페이지는 `layout_flags`로 표시되고, 그 페이지를 인용한 답변에는 "인쇄본 확인" 경고가 붙습니다.
 3. `--manifest`로 등록 → `--list`로 페이지 수·누락 페이지·`ocr_required` 확인. 스캔본이면 `--ocr` 재시도 후 결과 원문 검토.
 4. 내용 검토 후 `python scripts/import_manuals.py --approve <document_id>`. 승인 전에는 답변에 쓰이지 않음.
 

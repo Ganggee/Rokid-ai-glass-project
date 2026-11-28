@@ -88,19 +88,54 @@ def _expand(stem: str) -> list[str]:
     return [stem] + list(SYNONYMS.get(stem, ()))
 
 
+def norm_model(model: str | None) -> str:
+    """'X-100', ' x100 ', 'Dr. Noon' -> 'x100', 'drnoon' (case, spaces, - _ . ignored)."""
+    return re.sub(r"[\s\-_.]", "", unicodedata.normalize("NFKC", model or "")).lower()
+
+
+def model_conflict(product: dict, model: str | None) -> bool:
+    return bool(model) and norm_model(model) != norm_model(product["model"])
+
+
+_MODEL_TOKEN = re.compile(r"(?<![a-z0-9])([a-z]{1,3})[\s\-]?(\d{2,4})([a-z]?)(?![a-z0-9])")
+
+
+def other_model_in_question(question: str, product: dict) -> str | None:
+    """A model code in the question that is not the selected product's model, e.g. 'X200' while X100 is selected.
+    Counted only when it looks like the same product line (same letter prefix) or the product's family is named,
+    so part numbers such as 'CR2032' do not trigger it."""
+    q = unicodedata.normalize("NFKC", question or "").lower()
+    own = norm_model(product["model"])
+    own_letters = re.match(r"[a-z]*", own).group(0)
+    family_named = any(a in q for a in product["family_aliases"] + product["aliases"] + (product["name"].lower(),))
+    for m in _MODEL_TOKEN.finditer(q):
+        tok = m.group(1) + m.group(2) + m.group(3)
+        if tok == own:
+            continue
+        if (own_letters and m.group(1) == own_letters) or family_named:
+            return tok.upper()
+    return None
+
+
 def candidates(conn: sqlite3.Connection, product_id: str, model: str | None = None,
                version: str | None = None) -> list[sqlite3.Row]:
+    """Chunks of ONE product AND its catalog model only (pre-merge review RAG-02): a document stored under the same
+    product_id with another model is never searched, even when the caller passes no model."""
+    prod = by_id(product_id)
+    if prod is None:
+        return []
+    if model_conflict(prod, model):
+        return []
     sql = (f"SELECT c.*, d.manual_title, d.manual_version, d.revision_date, d.product_id, d.model, d.approval_status, "
            f"d.is_demo, d.source_filename FROM manual_chunks c JOIN manual_documents d ON d.id = c.document_id "
            f"WHERE {SEARCHABLE} AND d.product_id = ? AND c.quarantined = 0")
-    args: list[Any] = [product_id]
-    if model:
-        sql += " AND d.model = ?"
-        args.append(model)
+    args: list[Any] = [prod["product_id"]]
+    rows_model = norm_model(prod["model"])
     if version:
         sql += " AND d.manual_version = ?"
         args.append(version)
-    return conn.execute(sql + " ORDER BY d.revision_date DESC, c.chunk_index", args).fetchall()
+    rows = conn.execute(sql + " ORDER BY d.revision_date DESC, c.chunk_index", args).fetchall()
+    return [r for r in rows if norm_model(r["model"]) == rows_model]
 
 
 def search(conn: sqlite3.Connection, question: str, product: dict, *, model: str | None = None,

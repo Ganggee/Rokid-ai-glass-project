@@ -371,6 +371,12 @@ def _answer(conn, settings, question: str, *, product_id, model, version, use_ll
             return _result(reason="product_required", product_candidates=[_pub(p) for p in gs.CATALOG],
                            answer="어느 제품에 대한 질문인지 먼저 선택하세요.")
     prod = _pub(chosen)
+    spoken = gs.other_model_in_question(q, chosen)
+    if gs.model_conflict(chosen, model) or spoken:
+        asked = model if gs.model_conflict(chosen, model) else spoken
+        return _result(reason="model_mismatch", product=prod, product_candidates=[prod],
+                       answer=f"질문·요청한 모델({asked})이 선택한 제품 모델({chosen['model']})과 다릅니다. "
+                              f"모델을 다시 확인해 주세요. 다른 모델의 사용법은 섞어 안내하지 않습니다.")
     if _MEDICAL.search(q):
         return _result(reason="out_of_scope_medical", product=prod, answer=OUT_OF_SCOPE)
     docs = conn.execute(f"SELECT d.* FROM manual_documents d WHERE {gs.SEARCHABLE} AND d.product_id = ?",
@@ -417,6 +423,11 @@ def _answer(conn, settings, question: str, *, product_id, model, version, use_ll
                 seen.add((c["document_id"], c["page"]))
                 citations.append(c)
     doc = next(d for d in docs if d["id"] == top["document_id"])
+    lf = json.loads(doc["layout_flags"] or "{}") if "layout_flags" in doc.keys() else {}
+    flagged = sorted({c["page"] for c in citations if str(c["page"]) in lf})
+    if flagged:
+        warnings.append("page_extraction_uncertain: p." + ", p.".join(map(str, flagged)) + " ("
+                        + ", ".join(sorted({f for pg in flagged for f in lf[str(pg)]})) + ") - check the printed manual")
     return _result(answer=answer, steps=steps, citations=citations, answerable=True, reason="ok", product=prod,
                    safety_notes=safety_notes(same_doc[:2], conn, top["document_id"], found["query_terms"]),
                    model_used=used, mode=mode, is_demo=bool(doc["is_demo"]),
@@ -433,6 +444,8 @@ def search_only(conn, settings, question: str, *, product_id: str, model: str | 
     p = gs.by_id(product_id)
     if p is None:
         return {"product": None, "hits": [], "reason": "unknown_product"}
+    if gs.model_conflict(p, model) or gs.other_model_in_question(question, p):
+        return {"product": _pub(p), "hits": [], "reason": "model_mismatch", "query_terms": [], "searched_chunks": 0}
     r = gs.search(conn, question, p, model=model, version=version, limit=limit)
     return {"product": _pub(p), "hits": [{**_cite(h), "score": h["score"], "coverage": h["coverage"], "is_demo": h["is_demo"]}
                                          for h in r["hits"]], "query_terms": r["query_terms"],

@@ -1,6 +1,8 @@
 """Medical-device user guide RAG API (Task 3). Answers only from registered, approved manuals."""
 from __future__ import annotations
 
+import json
+
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Path as ApiPath, Query
@@ -40,7 +42,7 @@ def manuals(product_id: Optional[str] = None, include_inactive: bool = False, co
     """Registered documents and versions (no file paths). Inactive = superseded / pending / rejected."""
     sql = ("SELECT id, product_id, model, manual_title, manual_version, revision_date, language, source_kind, "
            "source_filename, sha256, approval_status, is_demo, active, superseded_by, status, text_source, page_count, "
-           "text_page_count, missing_pages, chunk_count, indexed_at FROM manual_documents")
+           "text_page_count, missing_pages, layout_flags, chunk_count, indexed_at FROM manual_documents")
     where, args = [], []
     if product_id:
         where.append("product_id = ?")
@@ -49,7 +51,13 @@ def manuals(product_id: Optional[str] = None, include_inactive: bool = False, co
         where.append("active = 1")
     rows = conn.execute(sql + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY product_id, revision_date DESC",
                         args).fetchall()
-    return {"items": [dict(r) for r in rows]}
+    items = []
+    for r in rows:
+        d = dict(r)
+        d["missing_pages"] = json.loads(d["missing_pages"] or "[]")
+        d["layout_flags"] = json.loads(d["layout_flags"] or "{}")  # pages whose extracted text may be incomplete
+        items.append(d)
+    return {"items": items}
 
 
 @router.post("/search")

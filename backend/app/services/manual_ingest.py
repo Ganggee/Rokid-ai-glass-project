@@ -63,6 +63,39 @@ class Extracted:
     pages: list[str]                      # index 0 = page 1
     text_source: str = "text"
     warnings: list[str] = field(default_factory=list)
+    images: list[int] = field(default_factory=list)  # images per page (PDF only)
+
+
+LAYOUT_NOTE = {
+    "image_based_content": "page is mostly images/figures: their content is NOT in the text",
+    "table_like_layout": "table-like lines: cell order may be lost in the extracted text",
+    "possible_multi_column": "many short lines: columns may be interleaved in the extracted text",
+    "very_little_text": "very little text on this page",
+}
+
+
+def layout_flags(pages: list[str], images: list[int] | None = None) -> dict[str, list[str]]:
+    """Heuristic warnings per page (1-based keys). They do not block indexing; answers citing a flagged page say
+    'check the printed manual'. Real PDFs: verify with scripts/verify_manual.py."""
+    out: dict[str, list[str]] = {}
+    for i, text in enumerate(pages, start=1):
+        flags = []
+        lines = [x.strip() for x in text.splitlines() if x.strip()]
+        chars = sum(len(x) for x in lines)
+        n_img = (images or [0] * len(pages))[i - 1] if images and i - 1 < len(images) else 0
+        if n_img and chars < 200:
+            flags.append("image_based_content")
+        if 0 < chars < 15 and not n_img:
+            flags.append("very_little_text")
+        tabular = [x for x in lines if len(re.findall(r"\S+", x)) >= 3 and (re.search(r"\S\s{2,}\S", x)
+                   or len(re.findall(r"(?<![\w.])\d+(?:[.,]\d+)?(?![\w.])", x)) >= 3)]
+        if len(tabular) >= 3:
+            flags.append("table_like_layout")
+        if len(lines) >= 8 and sum(1 for x in lines if len(x) <= 12) / len(lines) > 0.5:
+            flags.append("possible_multi_column")
+        if flags:
+            out[str(i)] = flags
+    return out
 
 
 # ------------------------------------------------------------------ extraction
@@ -74,11 +107,17 @@ def extract_pdf(data: bytes, ocr: bool = False) -> Extracted:
         if reader.is_encrypted:
             raise IngestError("PDF_ENCRYPTED", "Encrypted PDF: export an unprotected copy first")
         pages = [(p.extract_text() or "") for p in reader.pages]
+        images = []
+        for p in reader.pages:
+            try:
+                images.append(len(p.images))
+            except Exception:  # noqa: BLE001 - unusual image encodings: count unknown
+                images.append(0)
     except IngestError:
         raise
     except Exception as exc:  # noqa: BLE001 - malformed PDF
         raise IngestError("PDF_UNREADABLE", f"Cannot read PDF ({type(exc).__name__})")
-    ex = Extracted(pages=pages)
+    ex = Extracted(pages=pages, images=images)
     if ocr and not any(p.strip() for p in pages):
         ex.pages = _ocr_pdf(data)
         ex.text_source = "ocr"
@@ -189,6 +228,7 @@ def _doc(conn, did: str) -> dict[str, Any]:
     r = conn.execute("SELECT * FROM manual_documents WHERE id = ?", (did,)).fetchone()
     d = dict(r)
     d["missing_pages"] = json.loads(d["missing_pages"] or "[]")
+    d["layout_flags"] = json.loads(d.get("layout_flags") or "{}")
     d["is_demo"] = bool(d["is_demo"])
     d["active"] = bool(d["active"])
     d["quarantined_chunks"] = conn.execute("SELECT COUNT(*) FROM manual_chunks WHERE document_id = ? AND quarantined = 1",
@@ -209,6 +249,15 @@ def validate_meta(meta: ManualMeta) -> None:
     for k in ("product_id", "model", "manual_title", "manual_version"):
         if not str(getattr(meta, k) or "").strip():
             raise IngestError("META_MISSING", f"{k} is required")
+    from . import guide_search as gs
+
+    prod = gs.by_id(meta.product_id)
+    if prod is None:
+        raise IngestError("UNKNOWN_PRODUCT", f"product_id '{meta.product_id}' is not in the guide catalog "
+                          f"(guide_search.CATALOG); add the product there first")
+    if gs.model_conflict(prod, meta.model):
+        raise IngestError("MODEL_MISMATCH", f"model '{meta.model}' is not the model of {prod['product_id']} "
+                          f"('{prod['model']}'); register each model under its own product_id")
 
 
 def register(conn: sqlite3.Connection, meta: ManualMeta, data: bytes, filename: str, *, ocr: bool = False) -> dict[str, Any]:
@@ -234,6 +283,12 @@ def register(conn: sqlite3.Connection, meta: ManualMeta, data: bytes, filename: 
             raise IngestError("NOT_UTF8", "Text manuals must be UTF-8")
     pages = clean_pages(ex.pages)
     missing = [i for i, p in enumerate(pages, start=1) if not p.strip()]
+    flags = layout_flags(pages, ex.images)
+    if flags:
+        ex.warnings.append("layout warnings on pages " + ", ".join(flags) + " - check those pages against the printed manual")
+    from . import guide_search as gs
+
+    model = gs.by_id(meta.product_id)["model"]  # canonical catalog spelling (validate_meta checked it is the same model)
     chunks = chunk_pages(pages)
     status = "indexed" if chunks else ("ocr_required" if name.lower().endswith(".pdf") and not ocr else "no_text")
     did = uuid.uuid4().hex
@@ -241,7 +296,7 @@ def register(conn: sqlite3.Connection, meta: ManualMeta, data: bytes, filename: 
     is_demo = meta.product_id.upper().startswith("DEMO-") or meta.approval_status == "demo"
     with write_transaction(conn):
         prev = conn.execute("SELECT * FROM manual_documents WHERE product_id = ? AND model = ? AND manual_title = ? "
-                            "AND active = 1", (meta.product_id, meta.model, meta.manual_title)).fetchone()
+                            "AND active = 1", (meta.product_id, model, meta.manual_title)).fetchone()
         # only an approved (or DEMO) indexed file replaces the active version; pending waits for approval
         becomes_active = status == "indexed" and meta.approval_status in ("approved", "demo")
         older = False
@@ -251,12 +306,12 @@ def register(conn: sqlite3.Connection, meta: ManualMeta, data: bytes, filename: 
         conn.execute(
             """INSERT INTO manual_documents(id, product_id, model, manual_title, manual_version, revision_date, language,
                source_kind, source_filename, sha256, approval_status, is_demo, active, status, text_source, page_count,
-               text_page_count, missing_pages, chunk_count, created_at, indexed_at)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-            (did, meta.product_id, meta.model, meta.manual_title, meta.manual_version, meta.revision_date, meta.language,
+               text_page_count, missing_pages, chunk_count, created_at, indexed_at, layout_flags)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (did, meta.product_id, model, meta.manual_title, meta.manual_version, meta.revision_date, meta.language,
              meta.source_kind, name, sha, meta.approval_status, 1 if is_demo else 0, 1 if becomes_active else 0, status,
              ex.text_source if chunks else None, len(pages), len(pages) - len(missing), json.dumps(missing),
-             len(chunks), now, now if chunks else None))
+             len(chunks), now, now if chunks else None, json.dumps(flags) if flags else None))
         quarantined = 0
         for i, c in enumerate(chunks):
             reason = injection_reason(c["content"])
