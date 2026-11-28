@@ -143,6 +143,42 @@ export async function task1Scenarios(ctx) {
       await p.call('onNetworkStatus', { online: true, status: 'online' });
       assert(p.data().connState === 'CONNECTED' && calls.some((u, i) => i >= n && u.endsWith('/connection-check')), 'online -> real re-check');
     });
+
+    await check('TASK1 device check page: connection, camera format/size, raw transcript, keys, display -> evidence rows on server', async () => {
+      const photo = ctx.makeImage('qr', path.join(dir, 'diag-qr.png'), 'CARE-SENS-AIR-SENSOR');
+      const rt = makeRuntime({ photo, speechEnabled: true, speech: ['케어센스 센서 한 개 사용'] });
+      const p = await openPage(ws, 'pages/diag/diag.ink', rt);
+      assert(p.data().connState === 'CONNECTED', 'connected');
+      await p.call('checkCamera');
+      await p.call('checkSpeech');
+      await tick(20);
+      await p.call('onKeyDown', { code: 'ArrowDown' });
+      await p.call('onKeyDown', { code: 'Enter' });
+      let prevented = false;
+      await p.call('onKeyDown', { code: 'Backspace' });
+      await p.call('onKeyUp', { code: 'Backspace', preventDefault() { prevented = true; } });
+      assert(prevented, 'first Backspace kept on the page and logged');
+      await p.call('saveKeys');
+      await p.call('showDisplay');
+      assert(p.data().showSample === true, 'display sample shown');
+      await p.call('displayBad');
+      const lines = p.data().lines.map((l) => l.text).join(' | ');
+      assert(/image\/png \d+B -> \d+x\d+ image\/png QR:CARE-SENS-AIR-SENSOR/.test(lines), 'camera line: ' + lines);
+      assert(/"케어센스 센서 한 개 사용"/.test(lines), 'raw transcript shown: ' + lines);
+      const reps = (await be.api('/api/v1/inventory/device-reports?limit=20')).items;
+      const kinds = new Set(reps.map((r) => r.kind));
+      for (const k of ['connection', 'camera', 'speech', 'keys', 'display']) assert(kinds.has(k), 'report ' + k);
+      assert(reps.find((r) => r.kind === 'keys').detail.codes.join(',') === 'ArrowDown,Enter,Backspace', 'key codes');
+      assert(reps.find((r) => r.kind === 'display').outcome === 'fail', 'display verdict recorded');
+      assert(await be.stock(SENSOR) >= 0 && (await be.api('/api/v1/inventory/transactions?limit=500')).items.every((t) => t.source !== 'diag'), 'no stock change');
+    });
+
+    await check('TASK1 device check without server: results shown, marked not logged', async () => {
+      const p = await openPage(AGENT, 'pages/diag/diag.ink', makeRuntime({ photo: null }));
+      await p.call('checkCamera');
+      const lines = p.data().lines.map((l) => l.text).join(' | ');
+      assert(/기록 안 됨|not logged/.test(lines) && /카메라|Camera/.test(lines), 'lines: ' + lines);
+    });
   } finally {
     await be.stop();
   }

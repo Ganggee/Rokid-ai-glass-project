@@ -166,3 +166,45 @@ def excel_sync_resolve(body: ExcelResolveRequest, settings: Settings = Depends(g
 @router.get("/excel-sync/status")
 def excel_sync_status(settings: Settings = Depends(get_settings), conn=Depends(get_conn)):
     return excel_sync.status(conn, settings.inventory_xlsx_path, settings)
+
+
+# ---------------------------------------------------------------- Task 1 P0-B: device evidence log
+class DeviceReportRequest(BaseModel):
+    kind: Literal["connection", "camera", "speech", "keys", "display", "note"]
+    outcome: Literal["ok", "fail", "partial"]
+    client: Optional[str] = Field(default=None, max_length=60,
+                                  description="self-declared, e.g. 'aiui-agent 0.2.0 rv101' or 'simulator'")
+    detail: dict = Field(default_factory=dict, description="<= 4 KB JSON; speech 'transcript' truncated to 100 chars")
+
+
+@router.post("/device-reports", status_code=201)
+def device_report_add(body: DeviceReportRequest, conn=Depends(get_conn)):
+    """Store one on-device check result (evidence for the device checklist). Never touches stock."""
+    from ..services import device_reports
+
+    return device_reports.add_report(conn, body.kind, body.outcome, body.detail, body.client)
+
+
+@router.get("/device-reports")
+def device_report_list(kind: Optional[str] = Query(default=None, max_length=20), limit: int = Query(50, ge=1, le=500),
+                       conn=Depends(get_conn)):
+    from ..services import device_reports
+
+    items = device_reports.list_reports(conn, kind, limit)
+    return {"items": items, "count": len(items)}
+
+
+@router.post("/diagnostics/photo",
+             openapi_extra={"requestBody": {"content": {
+                 "multipart/form-data": {"schema": {"type": "object", "properties": {"file": {"type": "string", "format": "binary"}}}},
+                 "application/json": {"schema": {"type": "object", "properties": {"image_base64": {"type": "string"}}}},
+             }}})
+async def diagnostics_photo(request: Request, settings: Settings = Depends(get_settings), conn=Depends(get_conn)):
+    """Camera check: report the uploaded photo's real format, size and decodable codes. The photo is NOT stored.
+    Optional headers: X-Client (self-declared device label), X-Client-Mime / X-Client-Bytes (what the page saw)."""
+    from ..services import device_reports
+
+    image = await read_image_from_request(request, settings.max_upload_bytes)
+    meta = {k: request.headers.get(h) for k, h in (("mime_type", "x-client-mime"), ("bytes", "x-client-bytes"),
+                                                    ("mode", "x-client-mode")) if request.headers.get(h)}
+    return device_reports.photo_diagnostics(image, request.headers.get("x-client"), meta, conn)

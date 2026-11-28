@@ -47,6 +47,7 @@ export async function request(path, options) {
   }
   const headers = { Accept: 'application/json' };
   if (!opts.noAuth) headers.Authorization = 'Bearer ' + CONFIG.API_TOKEN;
+  if (opts.headers) Object.keys(opts.headers).forEach((k) => { headers[k] = String(opts.headers[k]); });
   let body;
   if (opts.formData) {
     body = opts.formData; // let the runtime set the multipart boundary
@@ -87,18 +88,18 @@ export async function request(path, options) {
 }
 
 // Upload one encoded photo ({ data: ArrayBuffer, mimeType }) from CameraContext.takePhoto().
-export async function uploadImage(path, photo, filename) {
+export async function uploadImage(path, photo, filename, extraHeaders) {
   const mimeType = photo.mimeType || 'image/jpeg';
   const canMultipart = typeof FormData === 'function' && typeof Blob === 'function';
   const mode = CONFIG.UPLOAD_MODE === 'auto' ? (canMultipart ? 'multipart' : 'base64') : CONFIG.UPLOAD_MODE;
   if (mode === 'multipart') {
     const form = new FormData();
     form.append('file', new Blob([photo.data], { type: mimeType }), filename || 'photo');
-    return request(path, { method: 'POST', formData: form, timeoutMs: CONFIG.UPLOAD_TIMEOUT_MS });
+    return request(path, { method: 'POST', formData: form, timeoutMs: CONFIG.UPLOAD_TIMEOUT_MS, headers: extraHeaders });
   }
   // base64 JSON fallback using the documented wx.arrayBufferToBase64
   const b64 = wx.arrayBufferToBase64(photo.data);
-  return request(path, { method: 'POST', json: { image_base64: b64, mime_type: mimeType }, timeoutMs: CONFIG.UPLOAD_TIMEOUT_MS });
+  return request(path, { method: 'POST', json: { image_base64: b64, mime_type: mimeType }, timeoutMs: CONFIG.UPLOAD_TIMEOUT_MS, headers: extraHeaders });
 }
 
 export function describeError(result, t) {

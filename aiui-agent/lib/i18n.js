@@ -115,6 +115,19 @@ const ko = {
   expiringSoon: '유효기간 임박',
   visionCandidates: 'AI 후보 - 확인 필요',
   manualSelect: '목록에서 선택',
+  diag: '기기 점검',
+  diagConn: '연결',
+  diagCamera: '카메라',
+  diagSpeech: '음성 인식',
+  diagDisplay: '화면',
+  diagKeys: '키 기록 저장',
+  diagLooksOk: '잘 보임',
+  diagLooksBad: '깨짐/겹침',
+  diagSample: '한글 표시 점검: 케어센스 센서 재고',
+  diagSaved: '서버 기록',
+  diagNotSaved: '서버 미연결 - 기록 안 됨',
+  diagPressBackAgain: 'Backspace 기록됨 - 한 번 더 누르면 뒤로',
+  diagKeyHint: '키를 눌러 보세요 (Enter, 방향, Backspace)',
 };
 
 const en = {
@@ -149,6 +162,10 @@ const en = {
   countMode: 'Stock count', countTitle: 'Counted qty', countDiff: 'Diff', countApply: 'Apply count',
   countConfirmQ: 'Adjust to counted qty?', countNoChange: 'No difference - no change', lowStock: 'Low stock',
   expiry: 'Expiry', expiringSoon: 'Expiring soon', visionCandidates: 'AI candidates - confirm', manualSelect: 'Pick from list',
+  diag: 'Device check', diagConn: 'Connection', diagCamera: 'Camera', diagSpeech: 'Speech', diagDisplay: 'Display',
+  diagKeys: 'Save key log', diagLooksOk: 'Looks OK', diagLooksBad: 'Broken/overlap', diagSample: 'Display check: CareSens sensor stock',
+  diagSaved: 'logged on server', diagNotSaved: 'no server - not logged', diagPressBackAgain: 'Backspace logged - press again to go back',
+  diagKeyHint: 'Press keys (Enter, arrows, Backspace)',
 };
 
 export function strings() {

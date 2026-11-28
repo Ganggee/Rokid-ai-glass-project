@@ -6,6 +6,7 @@
 </script>
 
 <script setup>
+import wx from 'wx';
 import { describeError, uploadImage } from '../../lib/api-client.js';
 import { checkConnection, connectionText, excelText } from '../../lib/connection.js';
 import { parseCommand } from '../../lib/command-parser.js';
@@ -99,6 +100,10 @@ export default {
       return;
     }
     return this.recheck();
+  },
+
+  openDiag() {
+    wx.navigateTo({ url: '/pages/diag/diag', fail: (res) => this.setData({ message: (res && res.errMsg) || 'navigate failed' }) });
   },
 
   serverUnavailable() {
@@ -406,6 +411,7 @@ export default {
         <button class="act" bindtap="identifyByPhoto">{{t.photoId}}</button>
         <button class="act" bindtap="voiceCommand">{{t.voice}}</button>
         <button class="act" bindtap="loadProducts">{{t.refresh}}</button>
+        <button class="act" bindtap="openDiag">{{t.diag}}</button>
       </view>
     </view>
 
