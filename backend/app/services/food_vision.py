@@ -127,7 +127,10 @@ def _bbox(v) -> tuple[list[float] | None, str | None]:
         return None, "bbox_unreadable_dropped"
     if not (0 <= x <= 1 and 0 <= y <= 1 and w > 0 and h > 0 and x + w <= 1.02 and y + h <= 1.02):
         return None, "bbox_out_of_range_dropped"
-    return [round(x, 4), round(y, 4), round(min(w, 1 - x), 4), round(min(h, 1 - y), 4)], None
+    out = [round(x, 4), round(y, 4), round(min(w, 1 - x), 4), round(min(h, 1 - y), 4)]
+    if out[2] <= 0 or out[3] <= 0:  # round 6: clamped / rounded to a 0-size box -> later rejected (422) at confirm
+        return None, "bbox_too_small_dropped"
+    return out, None
 
 
 def _extract_json(text: str) -> Any:

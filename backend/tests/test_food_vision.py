@@ -373,3 +373,10 @@ def test_deeply_nested_reply_is_invalid_json_not_a_crash():
 @pytest.mark.parametrize("box", [[10 ** 400, 0, 0.1, 0.1], {"x": 10 ** 400, "y": 0, "w": 0.1, "h": 0.1}, ["nan", 0, 0.1, 0.1]])
 def test_huge_or_nan_box_is_dropped_not_a_crash(box):
     assert fv._bbox(box) == (None, "bbox_unreadable_dropped")
+
+
+
+@pytest.mark.parametrize("box", [[1.0, 0.5, 0.01, 0.1], [0.5, 0.5, 1e-9, 0.2], [0, 0, 4e-5, 0.5]])
+def test_box_that_becomes_zero_size_is_dropped(box):
+    """Independent review round 6: these came back as w=0 and the glasses' item confirm then failed with 422."""
+    assert fv._bbox(box) == (None, "bbox_too_small_dropped")

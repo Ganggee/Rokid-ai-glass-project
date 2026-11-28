@@ -195,6 +195,35 @@ def _work_type(text: str) -> tuple[str, str | None]:
     return DEFAULT_WORK_TYPE, None
 
 
+def derive(s: dict[str, Any]) -> dict[str, Any]:
+    """Status, the '조치 완료 여부' flag and the summary recomputed from the lists (same rules as the HUD statusOf /
+    summaryOf). Used at confirm and after the optional AI, so a saved record can never say 'done' or '확인 필요' in
+    contradiction to its own lists (independent review round 6: admin confirm kept the preview status; the AI
+    summary said '모두 완료함' for '센서 교체 안 했음')."""
+    n = dict(s)
+    obs, done = list(n.get("observations") or []), list(n.get("actions_completed") or [])
+    todo, unclear = list(n.get("follow_up_actions") or []), list(n.get("actions_unclear") or [])
+    problem = any(PROBLEM_RE.search(o) or NOT_DONE.search(o) or NOT_DONE_2.search(o) or NOT_RIGHT.search(o) for o in obs)
+    if todo or unclear or problem:
+        n["status"] = "확인 필요"
+    elif done:
+        n["status"] = "조치 완료"
+    elif obs and all(NORMAL_RE.search(o) for o in obs):
+        n["status"] = "정상"
+    else:
+        n["status"] = "기록"
+    unc = [u for u in (n.get("uncertain_fields") or []) if u != "조치 완료 여부"]
+    n["uncertain_fields"] = unc + (["조치 완료 여부"] if unclear else [])
+    products = list(n.get("product_candidates") or [])
+    parts = [(" ".join(products) + " " if products else "") + str(n.get("work_type") or DEFAULT_WORK_TYPE) + "."]
+    for label, items in (("내용", n.get("context") or []), ("관찰", obs), ("완료", done), ("후속", todo),
+                         ("완료 여부 확인 필요", unclear)):
+        if items:
+            parts.append(label + ": " + "; ".join(items) + ".")
+    n["summary"] = " ".join(parts)[:1000]
+    return n
+
+
 def structure(transcript: str, *, today: date, conn: sqlite3.Connection | None = None, location: str | None = None,
               assignee: str | None = None, products_text: str | None = None, work_date: str | None = None,
               work_date_source: str = "server_default", photo_ids: list[str] | None = None,

@@ -704,3 +704,25 @@ def test_model_reported_person_in_photo_gives_no_candidates(api):
     w = _with_photo(c)
     pv = preview(c, w, analyze_photos=True)
     assert pv["visual_observation_candidates"] == [] and any("privacy_issue" in x for x in pv["warnings"])
+
+
+def test_confirm_recomputes_status_and_summary_from_the_lists(api):
+    """Independent review round 6: the admin form moved an item to 'done' but kept the preview status / summary."""
+    c, s = api()
+    w = draft(c)["id"]
+    say(c, w, "센서 교체 완료")
+    pv = preview(c, w)
+    stale = {**pv, "actions_completed": pv["actions_unclear"], "actions_unclear": []}   # status still '확인 필요'
+    rec = confirm(c, w, stale).json()["structured"]
+    assert rec["status"] == "조치 완료" and "조치 완료 여부" not in rec["uncertain_fields"]
+    assert "완료: 센서 교체 완료." in rec["summary"] and "완료 여부 확인 필요" not in rec["summary"]
+
+
+def test_ai_summary_cannot_claim_done(api):
+    reply = {"work_type": "장비 점검", "observations": ["센서 교체 안 했음"], "actions_completed": [], "follow_up_actions": [],
+             "actions_unclear": [], "summary": "센서 교체 안 했음 모두 완료함."}
+    c, s = api(worklog_llm_provider="mock", worklog_llm_mock_json=json.dumps(reply, ensure_ascii=False))
+    w = draft(c)["id"]
+    say(c, w, "센서 교체 안 했음")
+    pv = preview(c, w, mode="llm")
+    assert pv["status"] == "확인 필요" and "완료함" not in pv["summary"], pv["summary"]
