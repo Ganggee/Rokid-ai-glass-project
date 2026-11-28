@@ -21,6 +21,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import math
 import re
 import socket
 import sqlite3
@@ -120,7 +121,9 @@ def _bbox(v) -> tuple[list[float] | None, str | None]:
         if isinstance(v, dict):
             v = [v.get("x"), v.get("y"), v.get("w", v.get("width")), v.get("h", v.get("height"))]
         x, y, w, h = (float(t) for t in v)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):  # round 5: a 400-digit integer -> OverflowError -> HTTP 500
+        return None, "bbox_unreadable_dropped"
+    if not all(math.isfinite(t) for t in (x, y, w, h)):
         return None, "bbox_unreadable_dropped"
     if not (0 <= x <= 1 and 0 <= y <= 1 and w > 0 and h > 0 and x + w <= 1.02 and y + h <= 1.02):
         return None, "bbox_out_of_range_dropped"
