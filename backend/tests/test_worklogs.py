@@ -29,7 +29,7 @@ DEMO = "케어센스 센서 두 개 부족하고, 내일 보충 필요."
     ("배너 파손 그리고 새 배너 주문 예정", ["배너 파손"], [], ["새 배너 주문 예정"], [], "확인 필요"),
 ])
 def test_rules_keep_observed_done_and_planned_apart(text, obs, done, todo, unclear, status):
-    r = wp.structure(text, today=date(2026, 11, 28), work_date="2026-11-28")
+    r = wp.structure(text, today=date(2026, 11, 28), work_date="2026-11-28", mark_done=True)
     assert (r["observations"], r["actions_completed"], r["follow_up_actions"], r["actions_unclear"]) == (obs, done, todo, unclear)
     assert r["status"] == status and r["structure_source"] == "rules"
 
@@ -466,6 +466,36 @@ def test_purge_script_dry_run(tmp_path, monkeypatch, capsys):
 
 
 # ------------------------------------------------------------------ pre-merge review WORKLOG-02: no inverted facts
+# The parametrized rule tests below run with mark_done=True (WORKLOG_RULES_MARK_DONE=true, the opt-in automatic
+# marking) so the classifier itself stays tested. The default never marks anything done: see the test right here.
+@pytest.mark.parametrize("text", ["센서 3개 교체했음", "패치 부착 완료", "센서 안 연결했음", "오연결했음", "50% 충전했음",
+                                  "패치 교체는 했으나 센서 교체 필요"])
+def test_default_rules_never_mark_an_action_done(text):
+    r = wp.structure(text, today=date(2026, 11, 29), work_date="2026-11-29")
+    assert r["actions_completed"] == [] and r["status"] == "확인 필요", r
+    assert all(x.replace(" ", "") in text.replace(" ", "") for x in r["actions_unclear"])   # word for word
+
+
+def test_default_flow_person_marks_done_then_saved_as_done(api):
+    c, s = api()
+    w = draft(c)["id"]
+    say(c, w, "센서 3개 교체했음")
+    pv = preview(c, w)
+    assert pv["actions_completed"] == [] and pv["actions_unclear"] == ["센서 3개 교체했음"] and pv["status"] == "확인 필요"
+    edited = {**pv, "actions_completed": ["센서 3개 교체했음"], "actions_unclear": [], "status": "조치 완료",
+              "uncertain_fields": [u for u in pv["uncertain_fields"] if u != "조치 완료 여부"], "structure_source": "user_edited"}
+    rec = confirm(c, w, edited).json()
+    assert rec["structured"]["actions_completed"] == ["센서 3개 교체했음"] and rec["structured"]["status"] == "조치 완료"
+
+
+def test_opt_in_automatic_marking_still_available(api):
+    c, s = api(worklog_rules_mark_done=True)
+    w = draft(c)["id"]
+    say(c, w, "센서 3개 교체했음")
+    assert preview(c, w)["actions_completed"] == ["센서 3개 교체"]
+
+
+
 @pytest.mark.parametrize("text,obs,done,todo", [
     ("패치 교체 안 했음", ["패치 교체 안 했음"], [], []),
     ("패치 교체 못 했음", ["패치 교체 못 했음"], [], []),
@@ -479,7 +509,7 @@ def test_purge_script_dry_run(tmp_path, monkeypatch, capsys):
     ("센서 3개 교체했음 그리고 2개 교체 필요", [], ["센서 3개 교체"], ["2개 교체 필요"]),
 ])
 def test_not_done_is_never_recorded_as_done(text, obs, done, todo):
-    r = wp.structure(text, today=date(2026, 11, 29), work_date="2026-11-29")
+    r = wp.structure(text, today=date(2026, 11, 29), work_date="2026-11-29", mark_done=True)
     assert (r["observations"], r["actions_completed"], r["follow_up_actions"]) == (obs, done, todo), r
     if not done:
         assert r["status"] != "조치 완료"
@@ -496,7 +526,7 @@ def test_not_done_is_never_recorded_as_done(text, obs, done, todo):
                                   "교체했어야 했는데", "교체를 못 끝냈음", "교체했다더라", "교체 완료라던데",
                                   "교체 완료됐을 수도 있음", "교체 완료 여부는 확인 전", "충전 시도했지만 안 됨", "교체 완료(X)"])
 def test_failed_skipped_refused_or_hearsay_is_never_done(text):
-    r = wp.structure(text, today=date(2026, 11, 29), work_date="2026-11-29")
+    r = wp.structure(text, today=date(2026, 11, 29), work_date="2026-11-29", mark_done=True)
     assert r["actions_completed"] == [] and r["status"] == "확인 필요", r
     kept = r["observations"] + r["actions_unclear"]
     flat = text.replace(" ", "")                                               # wording kept, ending included
@@ -519,7 +549,7 @@ ROUND4_NOT_DONE = ("부분 교체함, 일부만 교체함, 한 개만 교체함,
 @pytest.mark.parametrize("text", ROUND4_NOT_DONE)
 def test_round4_partial_intended_or_other_verb_is_never_done(text):
     """Independent review round 4: 31 phrasings that ended in '함' or a completion word after another verb."""
-    r = wp.structure(text, today=date(2026, 11, 29), work_date="2026-11-29")
+    r = wp.structure(text, today=date(2026, 11, 29), work_date="2026-11-29", mark_done=True)
     assert r["actions_completed"] == [] and r["status"] == "확인 필요", r
 
 
@@ -528,7 +558,7 @@ def test_round4_partial_intended_or_other_verb_is_never_done(text):
                                   "센서 반쯤 교체함", "2개만교체함", "교체 안하고 충전함", "교체 못하고 세척함"])
 def test_round5_state_wrong_or_partial_result_is_not_done(text):
     """Independent review round 5: a bare '됨' ending made '센서 미연결됨' a confirmed completed action."""
-    r = wp.structure(text, today=date(2026, 11, 29), work_date="2026-11-29")
+    r = wp.structure(text, today=date(2026, 11, 29), work_date="2026-11-29", mark_done=True)
     assert r["actions_completed"] == [] and r["status"] == "확인 필요" and r["observations"] == [text], r
 
 
@@ -543,7 +573,7 @@ def test_round5_mixed_sentence_keeps_the_not_done_part(api):
 
 
 def test_done_then_fell_out_again_needs_a_check():
-    r = wp.structure("센서 교체했지만 다시 빠짐", today=date(2026, 11, 29), work_date="2026-11-29")
+    r = wp.structure("센서 교체했지만 다시 빠짐", today=date(2026, 11, 29), work_date="2026-11-29", mark_done=True)
     assert r["status"] == "확인 필요" and "다시 빠짐" in r["observations"], r
 
 
@@ -551,14 +581,14 @@ def test_done_then_fell_out_again_needs_a_check():
                                   "세척 완료했습니다", "부착 완료됨", "교체하였음", "교체하였습니다", "교체 끝", "교체해 둠",
                                   "교체해놨음"])
 def test_plain_completion_is_still_done(text):
-    r = wp.structure(text, today=date(2026, 11, 29), work_date="2026-11-29")
+    r = wp.structure(text, today=date(2026, 11, 29), work_date="2026-11-29", mark_done=True)
     assert len(r["actions_completed"]) == 1 and r["status"] == "조치 완료", r
 
 
 def test_unusual_completion_wording_goes_to_unclear_not_done():
     """Known safe-side limit: wording the rules do not recognise is never 'done'; the person moves it with one tap."""
     for text in ("교체 취소 요청 처리 완료", "포기하지 않고 수리 완료", "교체됨"):   # '됨' alone is also a state (round 5)
-        r = wp.structure(text, today=date(2026, 11, 29), work_date="2026-11-29")
+        r = wp.structure(text, today=date(2026, 11, 29), work_date="2026-11-29", mark_done=True)
         assert r["actions_completed"] == [] and r["status"] == "확인 필요", r
 
 

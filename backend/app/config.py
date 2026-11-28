@@ -87,6 +87,7 @@ class Settings:
     worklog_llm_api_url: str = ""
     worklog_llm_timeout_seconds: float = 20.0
     worklog_llm_mock_json: str = ""
+    worklog_rules_mark_done: bool = False   # false: only the person marks an action done (pre-merge review)
     worklog_vision_provider: str = "none"   # none | mock | food_vision (WORKLOG-01, explicit request only)
     worklog_vision_mock_json: str = ""
 
@@ -142,6 +143,7 @@ def load_settings(env_file: Path | None = None, **overrides) -> Settings:
         worklog_llm_api_url=env.get("WORKLOG_LLM_API_URL", ""),
         worklog_llm_timeout_seconds=float(env.get("WORKLOG_LLM_TIMEOUT_SECONDS", "20") or 20),
         worklog_llm_mock_json=env.get("WORKLOG_LLM_MOCK_JSON", ""),
+        worklog_rules_mark_done=env.get("WORKLOG_RULES_MARK_DONE", "false").strip().lower() in ("1", "true", "yes"),
         worklog_vision_provider=env.get("WORKLOG_VISION_PROVIDER", "none").strip().lower() or "none",
         worklog_vision_mock_json=env.get("WORKLOG_VISION_MOCK_JSON", ""),
     )

@@ -33,6 +33,8 @@
 - `python3 -m pytest backend/tests -q` → **340 passed** (이 브랜치)
 - AIUI harness → **60/60**
 
+독립 리뷰(5회) 후 추가 변경: 완료는 사람만 표시(`WORKLOG_RULES_MARK_DONE=false` 기본), 실패·잘못된 결과·부분·전언·질문 표현 처리. 상세와 최신 수치는 `docs/review/pre-merge-final-review.md`(Task 3 브랜치).
+
 ## 미검증 (NOT VERIFIED)
 - 사진 AI 실제 공급자(`WORKLOG_VISION_PROVIDER=food_vision`) 호출 — mock만 시험
 - RV101: 카메라 연속 촬영, 한국어 STT 결과, textarea 입력 수단, HUD 한글·줄 넘침·포커스·뒤로 키, TTS 한국어 — `docs/task4-device-checklist.md` W1–W20

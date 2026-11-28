@@ -217,6 +217,10 @@ def refine(conn: sqlite3.Connection, settings, base: dict[str, Any], transcript:
         return fallback
     res = {**base, **g, "structure_source": source, "warnings": list(base["warnings"]) + warnings,
            "is_demo": bool(base["is_demo"] or settings.worklog_llm_provider == "mock" and mode != "device_llm")}
+    if not settings.worklog_rules_mark_done and res["actions_completed"]:  # same rule as the parser: the person decides
+        res["actions_unclear"] = list(res["actions_unclear"]) + [x for x in res["actions_completed"]
+                                                                 if x not in res["actions_unclear"]]
+        res["actions_completed"] = []
     res["status"] = _status(res)
     unc = [u for u in base["uncertain_fields"] if u != "조치 완료 여부"]
     if res["actions_unclear"]:
