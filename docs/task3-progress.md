@@ -28,5 +28,7 @@
 ## 작업 후 (새로 실행)
 - pytest **342 passed** (+23 `test_guides.py`), AIUI 하네스 **63/63** (+5 TASK3)
 
+> **정정 (병합 전 재점검 TEST-01):** 위 342는 샌드박스 결과입니다. 같은 커밋(c197642)의 GitHub CI는 **339 passed + 3 skipped**였습니다. 건너뛴 3개: `test_v2_database_is_migrated_additively`(CI가 depth 1로 checkout → git 이력 없음), `test_korean_label_ocr_when_kor_installed`(CI에 tesseract kor 없음), `test_guides.py` 스캔 PDF OCR(pdf2image·poppler 없음). CI에 이력·kor·poppler·pdf2image를 설치해 지금은 건너뛰는 테스트가 없습니다. 현재 수치는 `docs/review/pre-merge-final-review.md`.
+
 ## 실기기 결과
 (아직 없음 — `docs/task3-device-test.md` G1–G14)

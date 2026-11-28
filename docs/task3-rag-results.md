@@ -8,6 +8,8 @@
 | Task 4 브랜치 d21aeb0 (시작점) | 319 passed | 58/58 |
 | Task 3 완료 | **342 passed** (`test_guides.py` 23개) | **63/63** (+5 TASK3) |
 
+> **정정 (병합 전 재점검 TEST-01):** 위 342는 샌드박스 결과입니다. 같은 커밋(c197642)의 GitHub CI는 **339 passed + 3 skipped**였습니다. 건너뛴 3개: `test_v2_database_is_migrated_additively`(CI가 depth 1로 checkout → git 이력 없음), `test_korean_label_ocr_when_kor_installed`(CI에 tesseract kor 없음), `test_guides.py` 스캔 PDF OCR(pdf2image·poppler 없음). CI에 이력·kor·poppler·pdf2image를 설치해 지금은 건너뛰는 테스트가 없습니다. 현재 수치는 `docs/review/pre-merge-final-review.md`.
+
 기존 재고·식사 분석·식사 일지·업무일지 시나리오 모두 통과(변경 없음).
 
 ## 공식 문서 상태
