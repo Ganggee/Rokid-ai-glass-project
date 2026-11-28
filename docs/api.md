@@ -15,6 +15,7 @@ Auth: every `/api/v1/*` call needs `Authorization: Bearer <API_TOKEN>`.
 | 400 | `CONFIRMATION_REQUIRED` | `confirmed` ≠ true → **쓰기 없음** |
 | 409 | `INSUFFICIENT_STOCK` | 음수 재고 방지 |
 | 409 | `IDEMPOTENCY_KEY_REUSED` | 같은 키, 다른 내용 |
+| 409 | `STOCK_CHANGED_SINCE_VIEW` | 실사 중 재고가 바뀜(`details.stock_qty` = 현재값) → **쓰기 없음**, 차이를 다시 확인 |
 | 409 | `IMPORT_HAS_ERRORS`, `IMPORT_ALREADY_COMMITTED` | import 커밋 차단 |
 | 409 | `BEFORE_PHOTO_REQUIRED`, `PHOTOS_REQUIRED` | 식사 단계 순서 |
 | 413 / 415 | `PAYLOAD_TOO_LARGE` / `UNSUPPORTED_MEDIA_TYPE` | 업로드 제한 |
@@ -32,6 +33,16 @@ Auth: every `/api/v1/*` call needs `Authorization: Bearer <API_TOKEN>`.
 | POST | `/api/v1/inventory/resolve-code` | `{code, code_type: auto|qr|barcode}` → 정확 매칭만 |
 | POST | `/api/v1/inventory/resolve-image` | 이미지(multipart `file` / `image/*` raw / `{image_base64}`) → `matched | candidates | unrecognized` + `evidence` |
 | GET | `/api/v1/inventory/recognition-stats` | QR/바코드/OCR 결과 카운트(정확도 아님) |
+| GET | `/api/v1/inventory/recognition-capabilities` | 사용 가능한 인식 단계: QR, OCR 설치 언어, Vision 공급자(none/mock/anthropic) (Task 1 P1-A) |
+| POST | `/api/v1/inventory/recognition-feedback` | `{method: qr|barcode|ocr|vision|manual, outcome: selected|rejected|manual_fallback, product_id?}` — 통계 전용, 재고 변경 없음 (P1-A) |
+| POST/GET | `/api/v1/inventory/device-reports` | 실기기 점검 증거 기록 `{kind, outcome: ok|fail|partial, client?, detail(≤4 KB)}` (P0-B) |
+| POST | `/api/v1/inventory/diagnostics/photo` | 카메라 사진 형식·크기·디코딩 결과만 반환, **사진 저장 안 함** (P0-B) |
+| POST | `/api/v1/inventory/stock-count` | 실사: `{product_id, counted_qty, expected_stock, idempotency_key, confirmed, note?}` → `{status: adjusted|no_change, diff, product, transaction, replayed}`. 차이를 `adjust`(source `stock_count`) 1건으로 기록, 차이 0이면 쓰기 없음. 실사 중 재고가 바뀌면 409 `STOCK_CHANGED_SINCE_VIEW` (P1-C) |
+| PUT | `/api/v1/inventory/products/{id}/low-stock-threshold` | `{low_stock_threshold: int|null}` — 서버 전용(Excel 열 아님), 재고 변경 없음 (P1-C) |
+| GET | `/api/v1/inventory/products/{id}/status` | `{product, low_stock, low_stock_threshold, expiry:{status: expired|expiring_soon|ok|none|unparsed, days_left, expiration_date}, lot_model}` (P1-C) |
+| GET | `/api/v1/inventory/alerts` | `{low_stock[], expiry[], expiry_unparsed[], warning_days}` — `EXPIRY_WARNING_DAYS` 기본 60 (P1-C) |
+| GET | `/api/v1/inventory/lots/{lot_no}` | 이 LOT를 가진 제품 행(제품당 LOT 1개 구조, LOT별 재고 없음) (P1-C) |
+| GET | `/api/v1/inventory/report?days=30` | 거래 유형·출처별 건수, 실사 횟수, 알림 수, 인식 결과·사용자 선택 비율(**정확도 아님**) (P1-C) |
 | POST | `/api/v1/inventory/parse-command` | `{text}` → `{intent, product, quantity, requires_confirmation}` — **쓰기 없음** |
 | POST | `/api/v1/inventory/import/preview` | multipart `file`(.csv/.xlsx), `column_mapping`(JSON), `sheet` → 검증 결과 + `batch_id` |
 | POST | `/api/v1/inventory/import/commit` | `{batch_id, mode: seed|adjust|metadata, skip_invalid_rows}` |

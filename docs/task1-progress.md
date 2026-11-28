@@ -28,7 +28,17 @@
 | P1-B 비보존 내용(서식·추가 시트/열·수식·메모·병합 등) 감지 → 교체 직전 백업(최근 20개) → 알림·확인, 미리보기에서 사전 경고 | 완료 | (P1-B) | BACKEND PASS `test_task1_excel_reliability.py` (로컬 디스크) |
 | P1-B 관리 화면 표시: 잠금·내보내기 지연(초)·충돌·양쪽 병합·오류 행·수식 오류·충돌 사본·미보존 | 완료 | (P1-B) | BACKEND PASS |
 | P1-B OneDrive/Google Drive 실측 계획 `docs/task1-excel-drive-test-plan.md` | 문서 완료, 실측 NOT VERIFIED | (P1-B) | 문서 |
-| P1-C 실사·낮은 재고·유효기간·LOT 평가 | 진행 예정 | | |
+| P1-C 실사 모드: 세기(±1/±10/음성 숫자) → 차이 → 확인 → `adjust`(stock_count) 1건, 연타·재전송 1회, 실사 중 사용이 있으면 409 후 새 차이 재확인 | 완료 | (P1-C) | BACKEND PASS `test_task1_ops.py` (+변이 검사), AIUI HARNESS PASS (TASK1 count ×3) |
+| P1-C 낮은 재고 기준·유효기간 경고·LOT 조회·상세 화면 상태 줄 | 완료 | (P1-C) | BACKEND PASS, AIUI HARNESS PASS (TASK1 detail) |
+| P1-C 보고서 `GET /report` (거래·실사·알림·인식 결과·사용자 선택 비율, 정확도 아님) | 완료 | (P1-C) | BACKEND PASS |
+| P1-C 다중 LOT 평가 `docs/task1-lot-evaluation.md` — **다중 LOT 미지원**, 설계안만 | 문서 | (P1-C) | 문서 |
+
+## 알려진 제약 (숨기지 않음)
+- Excel 내보내기는 서식·추가 시트·추가 열·수식·메모·병합을 유지하지 않음 → 교체 직전 백업 + 관리 화면 알림 (`docs/task1-excel-drive-test-plan.md` 1절).
+- 낮은 재고 기준은 서버 전용 설정(Excel 열 아님). 제품당 LOT 1개 구조 (`docs/task1-lot-evaluation.md`).
+- 실사 미확정 상태는 페이지 메모리에만 보관(사용 차감용 저널과 분리, 잘못 재전송하면 차감되는 위험 방지). 페이지를 나가면 이력 화면에서 확인.
+- 실사·낮은 재고 표시는 SERVER 모드만. LOCAL DEMO에서는 "서버 연결 필요" 안내.
+- 음성 숫자 인식: 숫자(18) 우선, 한국어 0–99 보조. 단독 "네"는 숫자로 보지 않음. 실기기 음성 인식 결과 형식은 NOT VERIFIED.
 
 ## 실기기 검증 필요 (NOT VERIFIED)
 `docs/task1-device-checklist.md`의 C1–C5, U1–U9, D1–D7, Q1–Q3 전부. 이 세션에서는 Simulator·RV101을 조작할 수 없었음.

@@ -82,7 +82,7 @@ export async function request(path, options) {
   }
   if (!response.ok) {
     const err = (data && data.error) || {};
-    return { ok: false, status: response.status, data, error: { kind: 'HTTP', code: err.code || 'HTTP_' + response.status, message: err.message || 'Request failed' } };
+    return { ok: false, status: response.status, data, error: { kind: 'HTTP', code: err.code || 'HTTP_' + response.status, message: err.message || 'Request failed', details: err.details || null } };
   }
   return { ok: true, status: response.status, data, error: null };
 }

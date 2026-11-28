@@ -200,6 +200,98 @@ export async function task1Scenarios(ctx) {
       assert(/기록 안 됨|not logged/.test(lines) && /카메라|Camera/.test(lines), 'lines: ' + lines);
     });
 
+    await check('TASK1 count: counted 18 (voice "열여덟 개") -> diff -2 -> confirm x3 -> one stock_count adjust -> Excel 18', async () => {
+      const A = 'CARE-SENS-AIR-APPLICATOR';
+      await be.api('/api/v1/inventory/stock-count', { method: 'POST', body: JSON.stringify({ product_id: A, counted_qty: 20,
+        expected_stock: await be.stock(A), idempotency_key: 'prep-' + Date.now(), confirmed: true }) });
+      const p = await openPage(ws, INV, makeRuntime());
+      await p.call('selectProduct', { id: A });
+      await tick(30);
+      await p.call('startCount');
+      let d = p.data();
+      assert(d.view === 'count' && d.countQty === 20 && d.countExpected === 20, 'count starts at stock');
+      await p.call('handleCountText', '열여덟 개');
+      assert(p.data().countQty === 18 && p.data().countDiff === '-2', 'voice number: ' + p.data().countQty);
+      await p.call('handleCountText', '네');
+      assert(p.data().countQty === 18, '"네" is not a number');
+      await p.call('countPlus1');
+      await p.call('countMinus1');
+      assert(await be.stock(A) === 20, 'nothing written before confirm');
+      await p.call('askCountApply');
+      assert(p.data().view === 'countConfirm', 'confirm screen');
+      await Promise.all([p.call('confirmCount'), p.call('confirmCount'), p.call('confirmCount')]);
+      d = p.data();
+      assert(d.view === 'detail' && d.opStatus === 'done' && d.product.stock_qty === 18, 'done 18: ' + d.opText);
+      const tx = (await be.api('/api/v1/inventory/transactions?product_id=' + A)).items.filter((t) => t.source === 'stock_count');
+      assert(tx.length === 2 && tx[0].quantity_delta === -2, 'one count adjust (plus prep): ' + tx.length);
+      assert(await until(async () => excel('read', xlsx, A) === '18'), 'excel 18');
+    });
+
+    await check('TASK1 count: a use during counting -> server refuses, HUD shows new difference, no overwrite', async () => {
+      const p = await openPage(ws, INV, makeRuntime());
+      await p.call('selectProduct', { id: SENSOR });
+      await tick(30);
+      const start = p.data().product.stock_qty;
+      await p.call('startCount');
+      await p.call('handleCountText', String(start - 2));
+      await be.api('/api/v1/inventory/use', { method: 'POST', body: JSON.stringify({ product_id: SENSOR, quantity: 1,
+        idempotency_key: 'other-' + Date.now(), confirmed: true }) });
+      await p.call('askCountApply');
+      await p.call('confirmCount');
+      let d = p.data();
+      assert(d.view === 'count' && d.opStatus === 'failed' && d.countExpected === start - 1 && d.countDiff === '-1',
+        'refused with new diff: ' + d.view + ' ' + d.countExpected + ' ' + d.countDiff);
+      assert(await be.stock(SENSOR) === start - 1, 'use kept, count not applied');
+      await p.call('askCountApply');
+      await p.call('confirmCount');
+      assert(await be.stock(SENSOR) === start - 2, 'applied after re-confirm');
+    });
+
+    await check('TASK1 count: lost response -> uncertain -> check status finds it applied (same key, once)', async () => {
+      const H = 'HICARDI-PATCH';
+      const lossy = async (url, init) => {
+        const r = await fetch(url, init);
+        if (String(url).endsWith('/stock-count')) throw new Error('connection reset (simulated)');
+        return r;
+      };
+      const p = await openPage(ws, INV, makeRuntime({ fetch: lossy }));
+      await p.call('selectProduct', { id: H });
+      await tick(30);
+      const start = p.data().product.stock_qty;
+      await p.call('startCount');
+      await p.call('countPlus10');
+      await p.call('askCountApply');
+      await p.call('confirmCount');
+      assert(p.data().view === 'countPending' && p.data().opStatus === 'uncertain', 'uncertain: ' + p.data().view);
+      await p.call('checkCountStatus');
+      assert(p.data().view === 'detail' && p.data().product.stock_qty === start + 10, 'found applied');
+      const tx = (await be.api('/api/v1/inventory/transactions?product_id=' + H)).items.filter((t) => t.source === 'stock_count');
+      assert(tx.length === 1, 'exactly one count');
+    });
+
+    await check('TASK1 detail: low-stock threshold and expiry line; offline count blocked', async () => {
+      const r = await be.api('/api/v1/inventory/products/HICARDI-PATCH/low-stock-threshold', { method: 'PUT',
+        body: JSON.stringify({ low_stock_threshold: 1000 }) });
+      assert(r.low_stock_threshold === 1000, 'threshold set');
+      const p = await openPage(ws, INV, makeRuntime());
+      await p.call('selectProduct', { id: 'HICARDI-PATCH' });
+      await tick(50);
+      assert(/재고 부족|Low stock/.test(p.data().statusLine) && /2027-09-30/.test(p.data().statusLine), 'line: ' + p.data().statusLine);
+      await be.stop();
+      await p.call('onNetworkStatus', { online: false });
+      await p.call('startCount');
+      assert(p.data().view === 'detail' && /차감하지 않음|nothing used/.test(p.data().opText), 'count blocked offline');
+      await be.start();
+      await be.api('/api/v1/inventory/products/HICARDI-PATCH/low-stock-threshold', { method: 'PUT', body: JSON.stringify({ low_stock_threshold: null }) });
+    });
+
+    await check('TASK1 LOCAL DEMO: count button hidden, startCount explains server is needed', async () => {
+      const p = await openPage(AGENT, INV, makeRuntime());
+      await p.call('selectProduct', { id: SENSOR });
+      await p.call('startCount');
+      assert(p.data().view === 'detail' && /서버|server/.test(p.data().message), 'needs server: ' + p.data().message);
+    });
+
     await check('TASK1 recognition: no Vision configured -> unrecognized -> manual list (no stock change)', async () => {
       const photo = ctx.makeImage('blank', path.join(dir, 'blank.png'));
       const before = await be.stock(SENSOR);

@@ -5,7 +5,7 @@ import json
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Body, Depends, File, Form, Query, Request, UploadFile
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from .. import errors
 from ..config import Settings
@@ -15,7 +15,7 @@ from ..schemas import (
     ErrorResponse, ImportCommitRequest, ImportPreview, OperationStatus, ParseCommandRequest, ParsedCommand,
     Product, ProductList, ResolveCodeRequest, ResolveResult, TransactionList, UseRequest, UseResponse,
 )
-from ..services import excel_sync, image_recognition, inventory_service as inv
+from ..services import excel_sync, image_recognition, inventory_ops, inventory_service as inv
 from ..services.image_io import read_image_from_request
 
 router = APIRouter(prefix="/api/v1/inventory", tags=["inventory"], dependencies=[Depends(require_token)],
@@ -195,6 +195,70 @@ def excel_sync_ack(settings: Settings = Depends(get_settings), conn=Depends(get_
     """Clear the 'content not preserved' notice after the operator has read it (the backup copy stays)."""
     excel_sync.require_enabled(settings)
     return excel_sync.acknowledge_notice(conn)
+
+
+# ---------------------------------------------------------------- Task 1 P1-C: count / low stock / expiry / LOT / report
+class StockCountRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    product_id: str = Field(min_length=1, max_length=128)
+    counted_qty: int = Field(ge=0, le=1_000_000, description="what the wearer physically counted")
+    expected_stock: int = Field(ge=0, description="the stock shown when counting started; mismatch -> 409 STOCK_CHANGED_SINCE_VIEW")
+    idempotency_key: str = Field(min_length=8, max_length=128, pattern=r"^[A-Za-z0-9_.:\-]+$")
+    confirmed: bool = Field(description="true only after the HUD showed the difference and the wearer confirmed")
+    client_timestamp: Optional[str] = Field(default=None, max_length=64)
+    note: Optional[str] = Field(default=None, max_length=200)
+
+
+@router.post("/stock-count", responses={400: {"model": ErrorResponse}, 404: {"model": ErrorResponse},
+                                       409: {"model": ErrorResponse}})
+def stock_count(body: StockCountRequest, request: Request, conn=Depends(get_conn)):
+    """Count mode: counted -> difference -> confirm -> one 'adjust' transaction (source stock_count).
+    Difference 0 writes nothing (status no_change). Idempotent per key."""
+    r = inventory_ops.stock_count(conn, product_id=body.product_id, counted_qty=body.counted_qty,
+                                  expected_stock=body.expected_stock, idempotency_key=body.idempotency_key,
+                                  confirmed=body.confirmed, note=body.note, client_timestamp=body.client_timestamp)
+    if r["status"] == "adjusted" and not r["replayed"]:
+        request.app.state.excel_notify()
+    return r
+
+
+class ThresholdRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    low_stock_threshold: Optional[int] = Field(ge=0, le=1_000_000, description="alert when stock <= this; null = off")
+
+
+@router.put("/products/{product_id}/low-stock-threshold", response_model=Product,
+            responses={404: {"model": ErrorResponse}})
+def put_threshold(product_id: str, body: ThresholdRequest, conn=Depends(get_conn)):
+    """Server-only setting (not an Excel column). Never changes stock."""
+    return inventory_ops.set_low_stock_threshold(conn, product_id, body.low_stock_threshold)
+
+
+@router.get("/products/{product_id}/status", responses={404: {"model": ErrorResponse}})
+def product_status(product_id: str, settings: Settings = Depends(get_settings), conn=Depends(get_conn)):
+    """Product + low-stock flag + expiry status (expired / expiring_soon / ok / none / unparsed) for the HUD."""
+    return inventory_ops.product_status(conn, product_id, settings.expiry_warning_days)
+
+
+@router.get("/alerts")
+def get_alerts(settings: Settings = Depends(get_settings), conn=Depends(get_conn)):
+    """Low stock (stock <= threshold) and expiry within EXPIRY_WARNING_DAYS (or already expired)."""
+    return inventory_ops.alerts(conn, settings.expiry_warning_days)
+
+
+@router.get("/lots/{lot_no}")
+def get_lot(lot_no: str, settings: Settings = Depends(get_settings), conn=Depends(get_conn)):
+    """Which product row carries this LOT (single LOT per product row; no per-LOT stock)."""
+    return inventory_ops.lot_lookup(conn, lot_no, settings.expiry_warning_days)
+
+
+@router.get("/report")
+def get_report(days: int = Query(default=30, ge=1, le=365), settings: Settings = Depends(get_settings),
+               conn=Depends(get_conn)):
+    """PoC report: transactions by type/source, stock counts, alerts, recognition outcomes and wearer choices."""
+    return inventory_ops.report(conn, settings.expiry_warning_days, days)
 
 
 # ---------------------------------------------------------------- Task 1 P0-B: device evidence log

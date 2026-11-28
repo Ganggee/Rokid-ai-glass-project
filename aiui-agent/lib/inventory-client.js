@@ -106,6 +106,13 @@ export const serverInventory = {
   async feedback(method, outcome, productId) {
     return request(base + '/recognition-feedback', { method: 'POST', json: { method, outcome, product_id: productId || null } });
   },
+  // Task 1 P1-C. Count = absolute quantity seen; expected = stock shown when counting started.
+  async stockCount(productId, counted, expected, key) {
+    return request(base + '/stock-count', { method: 'POST', json: {
+      product_id: productId, counted_qty: counted, expected_stock: expected, idempotency_key: key, confirmed: true,
+      client_timestamp: new Date().toISOString() } });
+  },
+  async productStatus(productId) { return request(base + '/products/' + encodeURIComponent(productId) + '/status'); },
   cached() { return readJson(KEYS.cache, null); },
 };
 
