@@ -87,6 +87,20 @@ def test_shared_region_is_not_double_counted_in_totals(api):  # noqa: F811
     assert any("overlap" in w for w in res["warnings"])
 
 
+def test_small_region_inside_a_big_one_is_not_double_counted(api):  # noqa: F811
+    c = api()
+
+    def items(t):
+        big = {"type": "bbox", "x": 600, "y": 50, "w": 900, "h": 950}  # contains the kimchi box; IoU only ~0.13
+        return [{"label": "배추김치", "before_region": t["김치"]["bbox"], "initial_serving_grams": 100, "serving_source": "user"},
+                {"label": "배추김치", "before_region": big, "initial_serving_grams": 100, "serving_source": "user"}]
+
+    sid, truth = _meal(c, items)
+    res = c.post(f"/api/v1/meals/{sid}/analyze", json={}).json()
+    assert [f["counted_in_totals"] for f in res["foods"]] == [False, False]
+    assert res["totals_complete"] is False and any("overlap" in w for w in res["warnings"])
+
+
 def test_same_food_in_two_separate_places_is_two_items(api):  # noqa: F811
     c = api()
     sid, truth = _meal(c, lambda t: [
