@@ -60,11 +60,14 @@ Invoke-RestMethod http://127.0.0.1:8000/api/v1/inventory/use -Method Post -Heade
 |---|---|---|
 | POST | `/api/v1/meals/sessions` | `{note?}` → `{session_id}` (201) |
 | GET | `/api/v1/meals/sessions` | 최근 세션 |
-| POST | `/api/v1/meals/{id}/photos/before` | 사진 → `detected_regions[]`(라벨 없음), `label_options[]` |
+| GET | `/api/v1/meals/vision-capabilities` | 음식명 인식 순서(`on_device_vlm → external_vlm → manual`), 서버 공급자 상태(`ai_server: ON|OFF`, mock이면 `is_demo`), 기기에 보낼 `prompt`(`food-v1`) (Task 2) |
+| POST | `/api/v1/meals/{id}/photos/before?vision_image=1` | 사진 → `detected_regions[]`(라벨 없음), `label_options[]`. `vision_image=1`이면 기기 LanguageModel용 축소 JPEG(최대 768 px, 메타데이터 없음) `vision_image{mime_type,width,height,bytes,base64}` 추가 |
+| POST | `/api/v1/meals/{id}/recognize-foods` | `{source: on_device_vlm|external_vlm|auto, raw_text?, device_status?, latency_ms?, model?, fallback_external=true}` → `{recognition_id, status, recognition_source: on_device_vlm|external_vlm|demo|manual, ai_mode: AI_ON|AI_DEMO|AI_OFF_MANUAL, foods[], dropped[], image_issues[], warnings[], unlabeled_regions[], attempts[], label_options[]}`. **items를 쓰지 않음**(HUD 확인 후 `/items`). 식전 사진 없으면 409 (Task 2) |
+| GET | `/api/v1/meals/{id}/recognitions` | 인식 시도 이력(상태·출처·지연) |
 | POST | `/api/v1/meals/{id}/photos/after` | 식전 사진 필요 |
 | GET | `/api/v1/meals/{id}/photos/{before|after}` | 인증 필요, `no-store` |
 | GET | `/api/v1/meals/{id}` | 상태, 사진 메타, items, 최신 분석 |
-| POST | `/api/v1/meals/{id}/items` | `{items:[{label, nutrition_ref_id?, initial_serving_grams?, serving_source?: user|demo_assumption, before_region?, after_region?}]}` (전체 교체) |
+| POST | `/api/v1/meals/{id}/items` | `{items:[{label, nutrition_ref_id?, initial_serving_grams?, serving_source?: user|demo_assumption, before_region?, after_region?, recognition_source?, ai_label?, region_source?, recognition_id?}]}` (전체 교체; Task 2 필드는 선택) |
 | POST | `/api/v1/meals/{id}/analyze` | `{method: auto|manual|model}` |
 | GET | `/api/v1/meals/{id}/results` | 최신 분석 |
 | DELETE | `/api/v1/meals/{id}` | 세션·사진 삭제 |
@@ -74,7 +77,9 @@ Invoke-RestMethod http://127.0.0.1:8000/api/v1/inventory/use -Method Post -Heade
 
 Region: `{"type":"bbox","x":..,"y":..,"w":..,"h":..}` 또는 `{"type":"polygon","points":[[x,y],...]}` — 원본 사진 픽셀 좌표.
 
-`analyze` 응답 `foods[]` 필드: `label, before_mask_area_px, after_mask_area_px, estimated_remaining_ratio, estimated_consumed_ratio, initial_serving_grams|null, estimated_consumed_grams|null, kcal|null, carbs_g|null, protein_g|null, fat_g|null, source, nutrition_ref_id, assumptions[], warnings[], analysis_method, is_demo`.
+`recognize-foods`의 `foods[]`: `temp_id, label_ko, alternatives[≤3], location_hint, bbox_normalized[x,y,w,h]|null, confidence_label: likely|uncertain`(확률 아님)`, evidence, nutrition{exact_ref_id, exact_name, candidates[]}, region, region_id, region_source: opencv_detected_via_vlm_bbox|opencv_detected_via_location_hint|vlm_bbox_hint|none, warnings[]`. `status`: `ok|no_food|invalid_json|refused|image_unsupported|model_unavailable|timeout|prompt_error|provider_error|disabled`.
+
+`analyze` 응답 `foods[]` 필드 (Task 2 추가: `food_name, recognition_source, ai_label, region_source, before_area, after_area, liquid_food, unknown_reason`): `label, before_mask_area_px, after_mask_area_px, estimated_remaining_ratio, estimated_consumed_ratio, initial_serving_grams|null, estimated_consumed_grams|null, kcal|null, carbs_g|null, protein_g|null, fat_g|null, source, nutrition_ref_id, assumptions[], warnings[], analysis_method, is_demo`.
 최상위: `analysis_id, analysis_method, requested_method, model_plugin, is_demo, confidence(low|medium), alignment, image_quality, warnings[], totals, totals_complete, disclaimer`.
 
 ## Schema (SQLite)
