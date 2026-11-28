@@ -126,3 +126,25 @@ def test_v2_database_is_migrated_additively(tmp_path):
     assert c.execute("SELECT COUNT(*) FROM device_reports").fetchone()[0] == 0
     assert c.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0] == str(models.SCHEMA_VERSION)
     c.close()
+
+
+def test_earliest_v1_database_gets_meal_detected_regions(tmp_path):
+    """MIG-01: meal_images.detected_regions was added after 768faa0 without a migration -> 500 on photo upload."""
+    import subprocess
+
+    from backend.app.db import connect, init_db
+
+    old = subprocess.run(["git", "show", "768faa0:backend/app/models.py"], capture_output=True, text=True,
+                         cwd=str(__import__("pathlib").Path(__file__).resolve().parents[2]))
+    if old.returncode != 0:
+        import pytest
+
+        pytest.skip("git history not available")
+    ns: dict = {}
+    exec(old.stdout, ns)
+    c = connect(tmp_path / "m0.sqlite3")
+    c.executescript(ns["SCHEMA"])
+    assert "detected_regions" not in {r[1] for r in c.execute("PRAGMA table_info(meal_images)")}
+    init_db(c)
+    assert "detected_regions" in {r[1] for r in c.execute("PRAGMA table_info(meal_images)")}
+    c.close()

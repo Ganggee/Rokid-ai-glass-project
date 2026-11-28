@@ -358,6 +358,11 @@ MIGRATION_COLUMNS = {
     "meal_log_items": [
         ("volume_ml", "REAL"),
     ],
+    # M3 added this column to CREATE TABLE while still at v1 and never migrated it: a database created at
+    # commit 768faa0 (M0/M1) failed every meal photo upload with HTTP 500 (pre-merge review MIG-01).
+    "meal_images": [
+        ("detected_regions", "TEXT"),
+    ],
     # Task 1 (v3): per-product low-stock alert threshold (NULL = no alert). Additive only.
     "products": [
         ("low_stock_threshold", "INTEGER"),
