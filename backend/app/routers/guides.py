@@ -3,12 +3,12 @@ from __future__ import annotations
 
 from typing import Optional
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Path as ApiPath, Query
 
 from ..config import Settings
 from ..deps import get_conn, get_settings, require_token
 from ..schemas import ErrorResponse, GuideAskIn, GuideSearchIn
-from ..services import guide_answer, guide_search
+from ..services import guide_answer, guide_search, guide_tools
 
 router = APIRouter(prefix="/api/v1/guides", tags=["guides"], dependencies=[Depends(require_token)],
                    responses={401: {"model": ErrorResponse}, 422: {"model": ErrorResponse}})
@@ -66,3 +66,15 @@ def ask(body: GuideAskIn, settings: Settings = Depends(get_settings), conn=Depen
     cover it, or the question is medical / unsafe."""
     return guide_answer.ask(conn, settings, body.question, product_id=body.product_id, model=body.model,
                             version=body.manual_version, use_llm=body.use_llm)
+
+
+@router.get("/manuals/{document_id}/pages/{page}")
+def manual_page(document_id: str, page: int = ApiPath(ge=1, le=5000), conn=Depends(get_conn)):
+    """The indexed text of one cited page (source navigation from the HUD 'source' screen or the PC)."""
+    return guide_tools.page_text(conn, document_id, page)
+
+
+@router.get("/compare")
+def compare(from_id: str = Query(..., max_length=64), to_id: str = Query(..., max_length=64), conn=Depends(get_conn)):
+    """Section-level line differences between two versions of the same product's manual."""
+    return guide_tools.compare(conn, from_id, to_id)

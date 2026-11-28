@@ -412,3 +412,31 @@ def test_settings_validation(tmp_path):
         load_settings(env_file=tmp_path / "n.env", api_token=TOKEN, guide_llm_provider="gpt")
     with pytest.raises(RuntimeError):
         load_settings(env_file=tmp_path / "n.env", api_token=TOKEN, guide_llm_provider="openai_compatible")
+
+
+def test_page_lookup_and_version_compare(api):
+    c, s = api()
+    r = ask(c, "연결 방법 알려줘")
+    cite = r["steps"][0]["citations"][0]
+    pg = c.get(f"/api/v1/guides/manuals/{cite['document_id']}/pages/{cite['page']}").json()
+    assert pg["text_available"] and any(r["steps"][0]["body"] in b["text"] for b in pg["blocks"])
+    assert c.get(f"/api/v1/guides/manuals/{cite['document_id']}/pages/999").status_code == 404
+    assert c.get("/api/v1/guides/manuals/nope/pages/1").status_code == 404
+    from backend.app.db import connect
+    from backend.app.services import manual_ingest as mi
+
+    conn = connect(s.database_path)
+    try:
+        new = mi.register(conn, meta(manual_title="DEMO 가상 장치 X100 사용설명서", manual_version="1.1", revision_date="2026-03-01"),
+                          (DEMO / "demo-x100-manual-v1.1.md").read_bytes(), "demo-x100-manual-v1.1.md")
+    finally:
+        conn.close()
+    cmp = c.get(f"/api/v1/guides/compare?from_id={cite['document_id']}&to_id={new['document']['id']}").json()
+    assert cmp["changed_sections"] == 1
+    ch = cmp["changes"][0]
+    assert ch["section"].endswith("연결") and ch["kind"] == "changed"
+    assert ch["removed"] == ["2. 본체 전원 버튼을 3초간 눌러 파란색 표시등이 깜박이게 합니다."]
+    assert ch["added"] == ["2. 본체 전원 버튼을 5초간 눌러 파란색 표시등이 깜박이게 합니다."]
+    y = c.get("/api/v1/guides/manuals?product_id=DEMO-Y200").json()["items"][0]["id"]
+    assert c.get(f"/api/v1/guides/compare?from_id={cite['document_id']}&to_id={y}").status_code == 422
+    assert c.get("/api/v1/guides/compare?from_id=a&to_id=b", headers={"Authorization": "Bearer x"}).status_code == 401

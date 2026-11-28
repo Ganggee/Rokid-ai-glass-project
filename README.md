@@ -70,6 +70,13 @@ AIUI 검사는 공식 저장소의 `bench/src/validator.js`(정적 규칙)와 `b
 - Baseline 0(수동 영역) → Baseline 1(OpenCV 자동 정렬·마스크) → 선택 모델 플러그인(SAM 2, 미설치 시 폴백).
 - 하이카디·케어센스·닥터눈 의료데이터 API/EMR 연동은 범위 밖.
 
+## 과업 3: 의료기기 사용가이드 RAG (브랜치 `feature/task3-medical-device-rag`)
+- 안경: 홈 → 의료기기 사용가이드 → 제품 선택 → 음성/텍스트 질문 → 경고 먼저, 매뉴얼 단계 1화면씩 + "출처: 문서명 v버전 p.페이지" →
+  다음/이전/다시 읽기/출처/제품 변경. **등록·승인된 매뉴얼 문장만** 보여 주며, 의료 판단·진단·치료 조언이 아님.
+- 현재 하이카디 M350·케어센스 에어·닥터눈의 공식 매뉴얼은 **등록되어 있지 않아** "승인된 문서 없음"으로 답함. 검증은 DEMO 가상 장치 문서로만.
+- 등록: `python scripts/import_manuals.py --demo` / `--manifest private/manuals/manifest.csv`(Git 밖) → `--approve <id>`.
+- 문서: [구조](docs/task3-rag-architecture.md) · [입력 양식](docs/task3-manual-input-template.csv) · [실기기 절차](docs/task3-device-test.md) · [결과](docs/task3-rag-results.md). RV101 **NOT VERIFIED**.
+
 ## 과업 4: 현장 음성·사진 업무일지 (브랜치 `feature/task4-field-worklog`)
 - 안경: 홈 → 현장 업무일지 → 새 기록 → 사진(최대 3장) / 음성 설명 / 텍스트 → 템플릿 정리(AI 없이) 또는 AI 정리(설정 시) →
   관찰·완료·후속·완료 여부 확인 필요를 한 단계씩 확인·수정 → 저장. 저장 전에는 기록이 아니며, 응답이 없으면 "저장 여부 미확인"으로 표시.

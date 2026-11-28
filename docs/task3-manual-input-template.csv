@@ -1,0 +1,4 @@
+product_id,model,manual_title,version,revision_date,language,source_kind,approval_status,file_path,sha256
+HICARDI-M350,M350,<공식 매뉴얼 제목 그대로>,<판/버전>,<YYYY-MM-DD>,ko,pdf,pending,hicardi-m350/<파일명>.pdf,<선택: sha256>
+CARESENS-AIR,<모델명 그대로>,<공식 매뉴얼 제목 그대로>,<판/버전>,<YYYY-MM-DD>,ko,pdf,pending,caresens-air/<파일명>.pdf,
+DR-NOON,<모델명 그대로>,<공식 매뉴얼/교육자료 제목>,<판/버전>,<YYYY-MM-DD>,ko,pdf,pending,dr-noon/<파일명>.pdf,
