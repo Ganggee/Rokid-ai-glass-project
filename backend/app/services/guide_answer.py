@@ -91,6 +91,8 @@ def safety_notes(hits: list[dict], conn: sqlite3.Connection, document_id: str, q
 
     def add(line: str, h: dict):
         t = line.strip()
+        if t.startswith("#") or re.match(r"^\d+(\.\d+)*\.?\s+\S{0,20}(경고|주의)", t) and len(t) < 30:
+            return  # a section heading ("# 6. 경고 및 주의") is not a warning text
         if t and t not in seen:
             seen.add(t)
             notes.append({"text": t, "citation": _cite(h)})
@@ -110,7 +112,12 @@ def safety_notes(hits: list[dict], conn: sqlite3.Connection, document_id: str, q
                  "page": r["page_start"], "chunk_id": r["id"], "section": r["section"], "excerpt": r["content"][:240]}
             for line in lines:
                 add(line, h)
-    return notes
+
+    def relevant(n: dict) -> int:  # warnings about what was asked first; all kept, text unchanged
+        toks = set(gs.terms(n["text"]))
+        return 0 if any(any(t.startswith(q) for t in toks) for q in qt) else 1
+
+    return sorted(notes, key=relevant)
 
 
 # ------------------------------------------------------------------ optional LLM

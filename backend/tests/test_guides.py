@@ -302,6 +302,8 @@ def test_safety_notes_are_copied_verbatim(api):
     texts = [n["text"] for n in r["safety_notes"]]
     assert "주의: 표시등이 빨간색으로 깜박이면 사용을 멈추고 설명서의 문제 해결 절차를 따르십시오." in texts
     assert all(n["citation"]["page"] for n in r["safety_notes"])
+    assert texts[0].startswith("주의: 표시등이 빨간색으로")              # the warning about what was asked comes first
+    assert "경고: 본체가 뜨거워지거나 연기가 나면 즉시 사용을 중지하고 담당자에게 알리십시오." in texts  # others kept, verbatim
 
 
 def test_conflicting_documents_answer_from_one_and_warn(api):
