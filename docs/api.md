@@ -23,7 +23,7 @@ Auth: every `/api/v1/*` call needs `Authorization: Bearer <API_TOKEN>`.
 | Method | Path | 설명 |
 |---|---|---|
 | GET | `/health` | 공개. 상태·제품 수 |
-| GET | `/api/v1/inventory/connection-check` | **인증 필요, 읽기 전용.** 안경 연결 배지용. 200이면 네트워크·TLS·토큰·SQLite 읽기가 모두 동작함. `{ok, server_time, version, products, excel_sync:{enabled, state, reason_text, pending_export, change_seq, exported_seq}}` (Task 1 P0-A) |
+| GET | `/api/v1/inventory/connection-check` | **인증 필요, 읽기 전용.** 안경 연결 배지용. 200이면 네트워크·TLS·토큰·SQLite 읽기가 모두 동작함. `{ok, server_time, version, products, excel_sync:{enabled, state, reason_text, pending_export, change_seq, exported_seq, content_not_preserved}}` (Task 1 P0-A, P1-B) |
 | GET | `/api/v1/inventory/products?query=` | 이름/ID/별칭/분류/코드 검색 |
 | GET | `/api/v1/inventory/products/{product_id}` | 단건 |
 | POST | `/api/v1/inventory/use` | `{product_id, quantity, idempotency_key, confirmed, client_timestamp?, source?, note?}` → `{product, transaction, replayed}` |
@@ -86,7 +86,8 @@ g 규칙(영양값은 항상 기준표 값이므로 kcal은 항상 `is_estimate=
 | Method | Path | 설명 |
 |---|---|---|
 | POST | `/api/v1/inventory/excel-sync` | `{dry_run: true}`(기본) = 병합 계획 미리보기만. `{dry_run: false, confirmed: true}` = 외부 수정 3-way 병합 + 현재 재고 내보내기. `confirmed` 없으면 400. 미설정이면 409 `EXCEL_SYNC_DISABLED` |
-| GET | `/api/v1/inventory/excel-sync/status` | 경로, `state`, `reason_text`(사람이 읽는 한 문장), `pending_export`, `change_seq/exported_seq`, 마지막 export/결과, 잠금 파일(Excel `~$`, LibreOffice `.~lock.#`)·충돌 사본, `cas_mode`(link/replace), 최근 이벤트 |
+| GET | `/api/v1/inventory/excel-sync/status` | 경로, `state`, `reason_text`(사람이 읽는 한 문장), `pending_export`, `change_seq/exported_seq`, 마지막 export/결과, 잠금 파일(Excel `~$`, LibreOffice `.~lock.#`)·충돌 사본, `cas_mode`(link/replace), 최근 이벤트. Task 1 P1-B: `indicators{locked, export_pending, seconds_since_last_export_while_pending, conflicts, merged_both_sides, invalid_rows, formula_rows, conflict_copies, content_not_preserved}`, `notice{at, backup, found[]}`, `notice_text`. 미리보기(`dry_run`) 응답에는 `not_preserved_on_export[]` |
+| POST | `/api/v1/inventory/excel-sync/acknowledge-notice` | "유지되지 않은 내용" 알림 지우기(백업 파일은 유지). `{acknowledged}` (Task 1 P1-B) |
 | POST | `/api/v1/inventory/excel-sync/resolve` | `{action: discard_file \| apply_file_values, dry_run?, confirmed}` — `blocked`/`needs_review`일 때 명시적 해결. discard_file = 파일 백업(`data/excel_backups/`) 후 DB 값으로 다시 내보내기. apply_file_values = 파일의 유효 행을 절대값으로 보고 `adjust` 기록 후 내보내기(`dry_run:true`로 미리보기). `confirmed` 없으면 400 |
 
 `status` 응답(GET)에는 `state`(`ok` | `ok_with_rejected_rows` | `needs_review` | `blocked` | `error` | `pending_locked` | `waiting` | `disabled`), `last_error`, `stored`(동기화 테이블 행 수)가 있습니다. 실패한 상태에서 `ok`/`up_to_date`를 표시하지 않습니다.

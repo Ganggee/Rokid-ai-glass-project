@@ -147,6 +147,12 @@ SYNC_HTML = r"""<!doctype html>
  <button onclick="refresh()">Refresh status</button> <button onclick="preview()">Preview changes</button>
  <button id="apply" onclick="applyNow()" disabled>Apply valid rows + export</button></div>
 <div id="summary"></div>
+<div id="indicators" class="row"></div>
+<div id="notice" style="display:none;border:1px solid #7a6a2b;padding:6px;margin:6px 0"><b>유지되지 않은 내용</b>
+ <div id="noticeText"></div><div id="noticeList" style="font-size:12px"></div>
+ <button onclick="ackNotice()">확인함(알림 지우기, 백업은 유지)</button></div>
+<p style="font-size:12px;color:#9cb">주의: 내보내기는 DB 값으로 새 통합문서를 만듭니다. 직접 넣은 서식·추가 시트·추가 열·수식·메모·셀 병합은 유지되지 않습니다
+ (교체 직전 원본을 서버 excel_backups/ 폴더에 1부 보관). 꾸밈이나 메모는 별도 파일에 두고, 운영용 원본 대신 복제한 시험용 파일로 연결하세요.</p>
 <div id="resolve" style="display:none"><h2>Resolve (merge stopped)</h2>
  <div class="row"><button onclick="resolveAct('discard_file')" title="action=discard_file">파일 수정 버리고 DB 값으로 다시 내보내기</button>
  <button onclick="resolveAct('apply_file_values')" title="action=apply_file_values">파일 값을 재고에 반영(adjust)</button></div>
@@ -175,6 +181,24 @@ async function refresh(){
      <div class="row">File: ${esc(s.path)} ${s.lock_file_present ? '<b>(open in Excel)</b>' : ''}
      ${s.conflict_copies.length ? ' conflict copies ignored: ' + esc(s.conflict_copies.join(', ')) : ''}</div>
      ${s.last_error ? '<div class="row">Last error: ' + esc(s.last_error.at + ' ' + s.last_error.error) + '</div>' : ''}`;
+  const ind = s.indicators || {};
+  const chip = (on, label, val) => `<span class="state ${on ? 'warn' : 'ok'}" title="${esc(label)}">${esc(label)}: ${esc(val)}</span>`;
+  document.getElementById('indicators').innerHTML = [
+    chip(ind.locked, '파일 잠금', ind.locked ? '열려 있음' : '없음'),
+    chip(ind.export_pending, '내보내기 지연', ind.export_pending ? ((ind.seconds_since_last_export_while_pending ?? '?') + '초') : '없음'),
+    chip(ind.conflicts > 0, '충돌', ind.conflicts),
+    chip(false, '양쪽 병합', ind.merged_both_sides),
+    chip(ind.invalid_rows > 0, '오류 행', ind.invalid_rows),
+    chip(ind.formula_rows > 0, '수식 오류', ind.formula_rows),
+    chip(ind.conflict_copies > 0, '충돌 사본', ind.conflict_copies),
+    chip(ind.content_not_preserved, '서식 등 미보존', ind.content_not_preserved ? '알림 있음' : '없음')].join(' ');
+  const nb = document.getElementById('notice');
+  nb.style.display = s.notice ? 'block' : 'none';
+  if (s.notice) {
+    document.getElementById('noticeText').textContent = s.notice_text || '';
+    document.getElementById('noticeList').innerHTML = '<ul>' + s.notice.found.map(f => '<li>' + esc(f.kind) + ' ' +
+      esc(JSON.stringify(Object.fromEntries(Object.entries(f).filter(([k]) => k !== 'kind')))) + '</li>').join('') + '</ul>';
+  }
   document.querySelector('#events tbody').innerHTML = s.recent_events.map(e =>
     `<tr><td>${esc(e.created_at.slice(0,19))}</td><td>${esc(e.kind)}</td><td>${esc(e.product_id)}</td><td>${esc(e.detail)}</td></tr>`).join('');
   document.getElementById('raw').textContent = JSON.stringify(s.last_result, null, 1);
@@ -197,8 +221,10 @@ async function preview(){
     table('Merged (both sides kept)', p.merges, ['product_id','base','db','excel','action']) +
     table('Metadata changes', p.meta_changes, ['product_id','fields']) +
     table('New products', p.creates, ['product_id','product_name','stock_qty']) +
-    table('Warnings', p.warnings, ['product_id','kind']);
+    table('Warnings', p.warnings, ['product_id','kind']) +
+    table('Will NOT be preserved by the export (a backup copy is kept)', r.not_preserved_on_export, ['kind','sheet','sheets','columns','count','cells']);
 }
+async function ackNotice(){ await api('/api/v1/inventory/excel-sync/acknowledge-notice', {method:'POST'}); refresh(); }
 async function applyNow(){
   if (!confirm('Apply the valid rows to the database and export the current stock to Excel?')) return;
   const r = await api('/api/v1/inventory/excel-sync', {method:'POST', body: JSON.stringify({dry_run: false, confirmed: true})});

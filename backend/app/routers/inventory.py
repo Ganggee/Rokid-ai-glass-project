@@ -34,7 +34,8 @@ def connection_check(request: Request, settings: Settings = Depends(get_settings
     excel = {"enabled": xs.get("enabled", False), "state": xs.get("state"),
              "reason_text": xs.get("reason_text") or excel_sync.reason_text(xs.get("state", "disabled"), {}, False),
              "pending_export": xs.get("pending_export", False),
-             "change_seq": xs.get("change_seq"), "exported_seq": xs.get("exported_seq")}
+             "change_seq": xs.get("change_seq"), "exported_seq": xs.get("exported_seq"),
+             "content_not_preserved": bool(xs.get("notice"))}
     return {"ok": True, "server_time": utcnow(), "version": APP_VERSION, "products": products, "excel_sync": excel}
 
 
@@ -187,6 +188,13 @@ def excel_sync_resolve(body: ExcelResolveRequest, settings: Settings = Depends(g
 @router.get("/excel-sync/status")
 def excel_sync_status(settings: Settings = Depends(get_settings), conn=Depends(get_conn)):
     return excel_sync.status(conn, settings.inventory_xlsx_path, settings)
+
+
+@router.post("/excel-sync/acknowledge-notice")
+def excel_sync_ack(settings: Settings = Depends(get_settings), conn=Depends(get_conn)):
+    """Clear the 'content not preserved' notice after the operator has read it (the backup copy stays)."""
+    excel_sync.require_enabled(settings)
+    return excel_sync.acknowledge_notice(conn)
 
 
 # ---------------------------------------------------------------- Task 1 P0-B: device evidence log

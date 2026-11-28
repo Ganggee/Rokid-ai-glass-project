@@ -19,17 +19,20 @@
 | P0-A 연타·재전송·끊김 중복 차감 0 | 완료 | 11d7b9b | AIUI HARNESS PASS (double confirm, lost response, never reached) |
 | P0-A 네트워크 이벤트(`onNetworkStatus`) — offline 즉시 표시, online 시 실제 재확인 | 완료 | d4f36cc | AIUI HARNESS PASS |
 | P0-B 기기 점검 화면(`pages/diag`) + 증거 로그 API(`device-reports`, `diagnostics/photo`), schema v3 additive | 완료 | 96b03c0 | BACKEND PASS (v2→v3 마이그레이션 포함), AIUI HARNESS PASS |
-| P0-B 실기기 체크리스트 `docs/task1-device-checklist.md`, 보안 `docs/task1-security.md` | 완료 | (이 커밋) | 문서 |
-| P1-A 코드 규칙: 정확 일치 → DEMO `RDP1` 라벨(LOT·일련번호·유효기간, LOT 불일치 표시) → GS1 감지만 | 완료 | (이 커밋) | BACKEND PASS `test_task1_recognition.py` |
-| P1-A OCR 언어: 설치 언어 확인, 없는 언어는 eng 대체 + 근거 기록, 한국어 라벨 OCR | 완료 | (이 커밋) | BACKEND PASS (kor 팩 설치 환경에서 '하이카디 패치' → HICARDI-PATCH 후보) |
-| P1-A Vision 3단계(선택): none/mock/anthropic, 카탈로그 내 ID만·최대 3개·확신도·근거, 실패 시 수동 목록 | 완료(anthropic은 NOT VERIFIED) | (이 커밋) | BACKEND PASS, AIUI HARNESS PASS (mock) |
-| P1-A 사용자 선택 기록 `recognition-feedback` (selected/rejected/manual_fallback) | 완료 | (이 커밋) | BACKEND PASS, AIUI HARNESS PASS |
-| P1-A 기기 AI(LanguageModel) 이미지 입력 점검 버튼 | 완료(실기기 NOT VERIFIED) | (이 커밋) | AIUI HARNESS PASS (mock) |
-| P1-B Excel 신뢰성 표시·서식 보존 점검 | 진행 예정 | | |
+| P0-B 실기기 체크리스트 `docs/task1-device-checklist.md`, 보안 `docs/task1-security.md` | 완료 | 1983ccd | 문서 |
+| P1-A 코드 규칙: 정확 일치 → DEMO `RDP1` 라벨(LOT·일련번호·유효기간, LOT 불일치 표시) → GS1 감지만 | 완료 | 505b0bc | BACKEND PASS `test_task1_recognition.py` |
+| P1-A OCR 언어: 설치 언어 확인, 없는 언어는 eng 대체 + 근거 기록, 한국어 라벨 OCR | 완료 | 505b0bc | BACKEND PASS (kor 팩 설치 환경에서 '하이카디 패치' → HICARDI-PATCH 후보) |
+| P1-A Vision 3단계(선택): none/mock/anthropic, 카탈로그 내 ID만·최대 3개·확신도·근거, 실패 시 수동 목록 | 완료(anthropic은 NOT VERIFIED) | 505b0bc | BACKEND PASS, AIUI HARNESS PASS (mock) |
+| P1-A 사용자 선택 기록 `recognition-feedback` (selected/rejected/manual_fallback) | 완료 | 505b0bc | BACKEND PASS, AIUI HARNESS PASS |
+| P1-A 기기 AI(LanguageModel) 이미지 입력 점검 버튼 | 완료(실기기 NOT VERIFIED) | 505b0bc | AIUI HARNESS PASS (mock) |
+| P1-B 비보존 내용(서식·추가 시트/열·수식·메모·병합 등) 감지 → 교체 직전 백업(최근 20개) → 알림·확인, 미리보기에서 사전 경고 | 완료 | (P1-B) | BACKEND PASS `test_task1_excel_reliability.py` (로컬 디스크) |
+| P1-B 관리 화면 표시: 잠금·내보내기 지연(초)·충돌·양쪽 병합·오류 행·수식 오류·충돌 사본·미보존 | 완료 | (P1-B) | BACKEND PASS |
+| P1-B OneDrive/Google Drive 실측 계획 `docs/task1-excel-drive-test-plan.md` | 문서 완료, 실측 NOT VERIFIED | (P1-B) | 문서 |
 | P1-C 실사·낮은 재고·유효기간·LOT 평가 | 진행 예정 | | |
 
 ## 실기기 검증 필요 (NOT VERIFIED)
 `docs/task1-device-checklist.md`의 C1–C5, U1–U9, D1–D7, Q1–Q3 전부. 이 세션에서는 Simulator·RV101을 조작할 수 없었음.
+`docs/task1-excel-drive-test-plan.md`의 D1–D10(OneDrive·Google Drive 동기화 폴더). 자동 테스트는 로컬 디스크에서만 실행됨.
 
 ## 다음 세션에서 이어가기
 ```bash

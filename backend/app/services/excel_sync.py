@@ -195,6 +195,139 @@ def _retain(conn) -> None:
     conn.execute("DELETE FROM excel_sync_events WHERE id <= (SELECT MAX(id) FROM excel_sync_events) - ?", (KEEP_EVENTS,))
 
 
+# ------------------------------------------------------------------ non-preserved content (Task1 P1-B)
+# The export writes a NEW workbook from the database. Anything a person added that is not database data
+# is therefore NOT preserved: formatting, extra sheets/columns, formulas (replaced by their value),
+# comments, merged cells, data validation, conditional formatting. We do not hide this: before such a
+# file is replaced it is copied once to <db dir>/excel_backups/ and a notice is shown until acknowledged.
+OWN_SHEETS = ("inventory", "transactions", "_sync")
+KEEP_FOREIGN_BACKUPS = 20
+_SCAN_MAX_CELLS = 200_000
+
+
+def inspect_foreign(path: Path) -> list[dict[str, Any]]:
+    """List content in the file that the next export will NOT carry over (read-only)."""
+    from openpyxl import load_workbook
+
+    wb = load_workbook(path, data_only=False)
+    found: list[dict[str, Any]] = []
+    extra = [n for n in wb.sheetnames if n not in OWN_SHEETS]
+    if extra:
+        found.append({"kind": "extra_sheet", "sheets": extra})
+    for name in [n for n in wb.sheetnames if n != "_sync"]:  # extra sheets too: their formulas are lost with them
+        ws = wb[name]
+        if name == "inventory":
+            hdr = [c.value for c in next(ws.iter_rows(min_row=1, max_row=1), [])]
+            cols = [str(h) for h in hdr if h is not None and str(h).strip() and str(h).strip() not in FIELDS]
+            if cols:
+                found.append({"kind": "extra_column", "sheet": name, "columns": cols[:20]})
+        formulas, styled, comments, scanned = [], [], [], 0
+        for row in ws.iter_rows():
+            for c in row:
+                scanned += 1
+                if scanned > _SCAN_MAX_CELLS:
+                    break
+                if c.data_type == "f" or (isinstance(c.value, str) and c.value.startswith("=")):
+                    formulas.append(c.coordinate)
+                f = c.font
+                if (f is not None and (f.b or f.i or (f.u and f.u != "none"))) or (c.fill is not None and c.fill.fill_type):
+                    styled.append(c.coordinate)
+                if c.comment is not None:
+                    comments.append(c.coordinate)
+        if formulas:
+            found.append({"kind": "formula", "sheet": name, "count": len(formulas), "cells": formulas[:10]})
+        if styled:
+            found.append({"kind": "cell_style", "sheet": name, "count": len(styled), "cells": styled[:10]})
+        if comments:
+            found.append({"kind": "comment", "sheet": name, "count": len(comments), "cells": comments[:10]})
+        widths = [k for k, d in ws.column_dimensions.items() if d.customWidth]
+        if widths:
+            found.append({"kind": "column_width", "sheet": name, "columns": widths[:20]})
+        if ws.merged_cells.ranges:
+            found.append({"kind": "merged_cells", "sheet": name, "ranges": [str(r) for r in list(ws.merged_cells.ranges)[:10]]})
+        if ws.data_validations is not None and ws.data_validations.dataValidation:
+            found.append({"kind": "data_validation", "sheet": name, "count": len(ws.data_validations.dataValidation)})
+        if len(ws.conditional_formatting):
+            found.append({"kind": "conditional_formatting", "sheet": name, "count": len(ws.conditional_formatting)})
+    return found
+
+
+def backup_dir_for(conn) -> Path | None:
+    for r in conn.execute("PRAGMA database_list").fetchall():
+        if r[1] == "main" and r[2]:
+            return Path(r[2]).parent / "excel_backups"
+    return None
+
+
+def _preserve_foreign(conn, current: Path, path: Path) -> None:
+    """Called right before `current` (the file about to be replaced) disappears. Never blocks the export."""
+    try:
+        found = inspect_foreign(current)
+    except Exception as exc:  # noqa: BLE001 - unreadable for openpyxl: keep a copy to be safe
+        found = [{"kind": "inspect_failed", "error": type(exc).__name__}]
+    if not found:
+        return
+    sha = _sha(current)
+    backup = None
+    bdir = backup_dir_for(conn)
+    if bdir is not None and _get(conn, "foreign_backup_sha") != sha:
+        import shutil
+
+        try:
+            bdir.mkdir(parents=True, exist_ok=True)
+            stamp = utcnow().replace(":", "").replace("-", "")[:15]
+            backup = bdir / f"{path.stem}-not-preserved-{stamp}-{uuid.uuid4().hex[:6]}{path.suffix}"
+            shutil.copy2(current, backup)
+            old = sorted(bdir.glob(f"{path.stem}-not-preserved-*{path.suffix}"), key=lambda q: q.stat().st_mtime_ns)
+            for q in old[:-KEEP_FOREIGN_BACKUPS]:
+                q.unlink()
+        except OSError as exc:
+            found.append({"kind": "backup_failed", "error": type(exc).__name__})
+            backup = None
+    elif bdir is not None:
+        backup = Path(_get(conn, "foreign_backup_path")) if _get(conn, "foreign_backup_path") else None
+    notice = {"at": utcnow(), "backup": str(backup) if backup else None, "found": found}
+    with write_transaction(conn):
+        _event(conn, "content_not_preserved", None, backup=notice["backup"], kinds=[f["kind"] for f in found])
+        _set(conn, "foreign_notice", json.dumps(notice, ensure_ascii=False))
+        if backup is not None:
+            _set(conn, "foreign_backup_sha", sha)
+            _set(conn, "foreign_backup_path", str(backup))
+
+
+def acknowledge_notice(conn) -> dict[str, Any]:
+    with write_transaction(conn):
+        had = bool(_get(conn, "foreign_notice"))
+        _set(conn, "foreign_notice", "")
+        if had:
+            _event(conn, "notice_acknowledged", None)
+    return {"acknowledged": had}
+
+
+def foreign_notice(conn) -> dict | None:
+    v = _get(conn, "foreign_notice")
+    return json.loads(v) if v else None
+
+
+FOREIGN_LABELS = {"extra_sheet": "추가 시트", "extra_column": "추가 열", "formula": "수식(값으로 바뀜)",
+                  "cell_style": "글꼴·채우기 서식", "comment": "메모(코멘트)", "column_width": "열 너비",
+                  "merged_cells": "셀 병합", "data_validation": "데이터 유효성", "conditional_formatting": "조건부 서식",
+                  "inspect_failed": "검사 불가 항목", "backup_failed": "백업 실패"}
+
+
+def notice_text(notice: dict | None) -> str:
+    if not notice:
+        return ""
+    kinds = []
+    for f in notice.get("found", []):
+        lab = FOREIGN_LABELS.get(f["kind"], f["kind"])
+        if lab not in kinds:
+            kinds.append(lab)
+    where = f" 원본 사본: {Path(notice['backup']).name}" if notice.get("backup") else " (백업 사본을 만들지 못했습니다)"
+    return ("Excel 파일에 직접 추가한 " + ", ".join(kinds) + "은(는) 동기화 내보내기 때 유지되지 않아 제거되었습니다." + where
+            + " 재고 값은 반영되었습니다. 꾸밈·메모는 별도 파일에 두세요.")
+
+
 def _acceptable_to_overwrite(conn, sha: str) -> bool:
     """The file may be replaced only if it is our last export or content we have already merged."""
     if sha == _get(conn, "last_export_sha"):
@@ -228,6 +361,8 @@ def _place(conn, tmp: Path, path: Path, force: bool = False) -> str:
                 else:
                     _keep_aside(conn, aside, path)
             return "external_change_before_write"
+        if not force:  # force = discard_file, which already made its own backup
+            _preserve_foreign(conn, aside, path)
     try:
         _link(tmp, path)
         tmp.unlink()
@@ -684,6 +819,10 @@ def sync_once(conn, path: Path, *, apply: bool, policy: str = "merge_delta", req
                         conn.execute("ROLLBACK")
                     res["status"] = "preview"
                     res["safe_for_auto_apply"] = is_safe(plan)
+                    try:
+                        res["not_preserved_on_export"] = inspect_foreign(path)
+                    except Exception as exc:  # noqa: BLE001
+                        res["not_preserved_on_export"] = [{"kind": "inspect_failed", "error": type(exc).__name__}]
                     return res
                 if not apply:
                     res["status"] = "external_changes_pending_confirmation"
@@ -789,8 +928,37 @@ def status(conn, path: Path | None, settings) -> dict[str, Any]:
         "merge_policy": settings.inventory_xlsx_merge_policy, "auto_apply": settings.inventory_xlsx_auto_apply,
         "poll_seconds": settings.inventory_xlsx_poll_seconds, "recent_events": events,
         "cas_mode": _get(conn, "cas_mode") or None,
+        "notice": foreign_notice(conn), "notice_text": notice_text(foreign_notice(conn)) or None,
+        "indicators": _indicators(conn, Path(path), state, last_res or {}),
         "stored": {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
                    for t in ("excel_exports", "excel_snapshots", "excel_imports", "excel_sync_events")},
+    }
+
+
+def _indicators(conn, path: Path, state: str, last: dict) -> dict[str, Any]:
+    """Flat booleans/counters for the admin panel: lock / conflict / merge / formula / delay / not-preserved."""
+    from datetime import datetime, timezone
+
+    counts = last.get("plan_counts") or {}
+    invalid = last.get("invalid") or []
+    delay = None
+    if is_pending(conn):
+        since = _get(conn, "last_export_at")
+        if since:
+            try:
+                delay = int((datetime.now(timezone.utc) - datetime.fromisoformat(since)).total_seconds())
+            except ValueError:
+                delay = None
+    return {
+        "locked": state == "pending_locked" or lock_file_present(path),
+        "conflicts": int(counts.get("conflicts", 0)),
+        "merged_both_sides": int(counts.get("merges", 0)),
+        "invalid_rows": int(counts.get("invalid", 0)),
+        "formula_rows": sum(1 for i in invalid if "formula" in str(i.get("message", ""))),
+        "export_pending": is_pending(conn),
+        "seconds_since_last_export_while_pending": delay,
+        "conflict_copies": len(conflict_copies(path)),
+        "content_not_preserved": bool(_get(conn, "foreign_notice")),
     }
 
 
