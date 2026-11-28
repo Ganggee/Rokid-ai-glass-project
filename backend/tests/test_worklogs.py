@@ -523,6 +523,25 @@ def test_round4_partial_intended_or_other_verb_is_never_done(text):
     assert r["actions_completed"] == [] and r["status"] == "확인 필요", r
 
 
+@pytest.mark.parametrize("text", ["센서 미연결됨", "케이블 잘못 연결됨", "패치 미부착됨", "배터리 미충전됨", "프로그램 미설치됨",
+                                  "배터리 덜 충전됨", "센서 거꾸로 부착됨", "커넥터 느슨하게 연결됨", "배터리 50%만 충전됨",
+                                  "센서 반쯤 교체함", "2개만교체함", "교체 안하고 충전함", "교체 못하고 세척함"])
+def test_round5_state_wrong_or_partial_result_is_not_done(text):
+    """Independent review round 5: a bare '됨' ending made '센서 미연결됨' a confirmed completed action."""
+    r = wp.structure(text, today=date(2026, 11, 29), work_date="2026-11-29")
+    assert r["actions_completed"] == [] and r["status"] == "확인 필요" and r["observations"] == [text], r
+
+
+def test_round5_mixed_sentence_keeps_the_not_done_part(api):
+    c, s = api()
+    w = draft(c)["id"]
+    say(c, w, "센서는 교체했지만 배터리는 미교체함")
+    pv = preview(c, w)
+    assert pv["observations"] == ["배터리는 미교체함"] and pv["status"] == "확인 필요"
+    rec = confirm(c, w, pv).json()
+    assert rec["structured"]["status"] == "확인 필요" and "배터리는 미교체함" in rec["structured"]["observations"]
+
+
 def test_done_then_fell_out_again_needs_a_check():
     r = wp.structure("센서 교체했지만 다시 빠짐", today=date(2026, 11, 29), work_date="2026-11-29")
     assert r["status"] == "확인 필요" and "다시 빠짐" in r["observations"], r
@@ -530,7 +549,7 @@ def test_done_then_fell_out_again_needs_a_check():
 
 @pytest.mark.parametrize("text", ["센서 3개 교체했음", "센서 교체 완료", "고장 없이 교체 완료", "연기 감지기 교체했음", "패치 충전함",
                                   "세척 완료했습니다", "부착 완료됨", "교체하였음", "교체하였습니다", "교체 끝", "교체해 둠",
-                                  "교체해놨음", "교체됨"])
+                                  "교체해놨음"])
 def test_plain_completion_is_still_done(text):
     r = wp.structure(text, today=date(2026, 11, 29), work_date="2026-11-29")
     assert len(r["actions_completed"]) == 1 and r["status"] == "조치 완료", r
@@ -538,7 +557,7 @@ def test_plain_completion_is_still_done(text):
 
 def test_unusual_completion_wording_goes_to_unclear_not_done():
     """Known safe-side limit: wording the rules do not recognise is never 'done'; the person moves it with one tap."""
-    for text in ("교체 취소 요청 처리 완료", "포기하지 않고 수리 완료"):
+    for text in ("교체 취소 요청 처리 완료", "포기하지 않고 수리 완료", "교체됨"):   # '됨' alone is also a state (round 5)
         r = wp.structure(text, today=date(2026, 11, 29), work_date="2026-11-29")
         assert r["actions_completed"] == [] and r["status"] == "확인 필요", r
 
