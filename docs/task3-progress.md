@@ -20,10 +20,10 @@
 | P0-2 | 답변: 제품 확인(모호/불일치/미선택), 범위 밖(의료·위험 요청), 승인 문서 없음, 매뉴얼에 없음, 추출형 단계(매뉴얼 문장 그대로 + 페이지), 경고문 원문 유지, 충돌 문서 경고(한 문서만 사용), 선택 LLM(근거 검사·폴백·외부 전송 승인 필요) | 완료 | 07dff40 | API E2E PASS + 변이 검사 |
 | P0-3 | AIUI 가이드 화면: 제품 선택(승인 문서 없음 표시) → 음성/텍스트 질문 → 검색 중 → 경고 먼저(질문 관련 경고 우선, 원문 그대로) → 단계별 1화면 + 문서명·버전·페이지 → 다음/이전/다시 읽기(TTS)/출처/제품 변경, 제품 확인·불일치 시 후보 선택, 오프라인 표시. 홈 메뉴 추가(기존 4개 유지) | 완료 | 26a6a11 | AIUI HARNESS PASS (TASK3 ×5, 변이 검사) · RV101 **NOT VERIFIED** |
 | P1-1 | 실제 승인 매뉴얼 인덱싱·모델별 검색 검증 | **미실행 — 문서 미제공** (양식 `docs/task3-manual-input-template.csv`) | | — |
-| P1-2 | 페이지 보기(`/manuals/{id}/pages/{n}`), 같은 제품 버전 비교(`/compare`) | 완료 | (P1) | API E2E PASS |
+| P1-2 | 페이지 보기(`/manuals/{id}/pages/{n}`), 같은 제품 버전 비교(`/compare`) | 완료 | f17627d | API E2E PASS |
 | P1-2 | 임베딩 재순위화 | 미구현 (모델·네트워크 없음, BM25만) | | — |
 | P2 | 카메라 제품 식별, 사내 문서 권한 관리 | 미착수 (승인 전 적용 금지) | | — |
-| 문서 | task3-rag-architecture / manual-input-template / device-test / rag-results, api.md, architecture.md, README, AGENTS.md, .env.example | 완료 | (P1) | — |
+| 문서 | task3-rag-architecture / manual-input-template / device-test / rag-results, api.md, architecture.md, README, AGENTS.md, .env.example | 완료 | f17627d | — |
 
 ## 작업 후 (새로 실행)
 - pytest **342 passed** (+23 `test_guides.py`), AIUI 하네스 **63/63** (+5 TASK3)
