@@ -289,6 +289,7 @@ def confirm(conn, settings, wid: str, *, idempotency_key: str, confirmed: bool, 
         structured["photo_ids"] = [p for p in structured.get("photo_ids") or sorted(known) if p in known]
         # photo AI candidates the person did not move into the record are not kept (WORKLOG-01)
         structured["visual_observation_candidates"] = []
+        structured = worklog_parser.derive(structured)  # status / summary always match the confirmed lists
         if structured.get("work_date") != r["work_date"]:
             conn.execute("UPDATE worklogs SET work_date = ?, work_date_source = 'user' WHERE id = ?",
                          (structured["work_date"], wid))

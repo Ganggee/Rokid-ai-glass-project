@@ -226,4 +226,9 @@ def refine(conn: sqlite3.Connection, settings, base: dict[str, Any], transcript:
     if res["actions_unclear"]:
         unc.append("조치 완료 여부")
     res["uncertain_fields"] = unc
+    if res["summary"] != base["summary"]:
+        # round 6: the AI summary is free text ('… 모두 완료함' for '센서 교체 안 했음'); the record's summary is the
+        # template of its own lists, so it cannot claim more than the lists say
+        warnings_ = res["warnings"] + ["ai_summary_replaced_by_list_summary"]
+        res = {**wp.derive(res), "warnings": warnings_, "status": res["status"]}
     return res
