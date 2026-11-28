@@ -76,6 +76,15 @@ def _iou(a: dict, b: dict) -> float:
     return inter / union if union > 0 else 0.0
 
 
+def _shared_fraction(a: dict, b: dict) -> float:
+    """Share of the SMALLER box that lies inside the other. IoU missed a small region drawn inside a big one
+    (independent review: kimchi inside a 3x box gave IoU 0.11 and both were summed)."""
+    ix = max(0.0, min(a["x"] + a["w"], b["x"] + b["w"]) - max(a["x"], b["x"]))
+    iy = max(0.0, min(a["y"] + a["h"], b["y"] + b["h"]) - max(a["y"], b["y"]))
+    small = min(a["w"] * a["h"], b["w"] * b["h"])
+    return ix * iy / small if small > 0 else 0.0
+
+
 # ------------------------------------------------------------------ sessions
 def create_session(conn: sqlite3.Connection, note: Optional[str] = None) -> dict[str, Any]:
     sid = uuid.uuid4().hex
@@ -392,7 +401,7 @@ def analyze(conn: sqlite3.Connection, upload_dir: Path, sid: str, method: str = 
     for i, a in enumerate(foods):  # never merge two foods that share an area: warn and keep both (Task 2 P0-B)
         for j in range(i + 1, len(foods)):
             b = foods[j]
-            if a["_box"] and b["_box"] and _iou(a["_box"], b["_box"]) > 0.25:
+            if a["_box"] and b["_box"] and _shared_fraction(a["_box"], b["_box"]) > 0.25:
                 a["warnings"].append(f"region_overlaps_with:{b['label']} - counted separately, verify regions")
                 b["warnings"].append(f"region_overlaps_with:{a['label']} - counted separately, verify regions")
                 overlapping |= {i, j}
