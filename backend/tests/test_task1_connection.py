@@ -147,3 +147,38 @@ def test_earliest_v1_database_gets_meal_detected_regions(tmp_path):
     init_db(c)
     assert "detected_regions" in {r[1] for r in c.execute("PRAGMA table_info(meal_images)")}
     c.close()
+
+
+def test_first_v2_excel_exports_layout_is_rebuilt_and_export_works(tmp_path):
+    """Independent review: a DB from 7037086 (snapshot_json inline) failed every Excel export after migration."""
+    import json
+    import subprocess
+
+    import pytest
+
+    from backend.app.db import connect, init_db
+    from backend.app.services import excel_sync as xs
+
+    old = subprocess.run(["git", "show", "7037086:backend/app/models.py"], capture_output=True, text=True,
+                         cwd=str(__import__("pathlib").Path(__file__).resolve().parents[2]))
+    if old.returncode != 0:
+        pytest.skip("git history not available")
+    ns: dict = {}
+    exec(old.stdout, ns)
+    c = connect(tmp_path / "v2a.sqlite3")
+    c.executescript(ns["SCHEMA"])
+    c.execute("INSERT INTO products(product_id, product_name, stock_qty, unit, created_at, updated_at) "
+              "VALUES ('OLD-1', 'Old item', 7, 'ea', 'x', 'x')")
+    snap = json.dumps({"OLD-1": {"stock_qty": 7}}, sort_keys=True)
+    c.execute("INSERT INTO excel_exports(export_id, path, change_seq, snapshot_json, sha256, status, created_at) "
+              "VALUES ('exp-old', 'inventory.xlsx', 1, ?, 'abc', 'written', 'x'), "
+              "('exp-failed', 'inventory.xlsx', 1, '{}', NULL, 'failed', 'x')", (snap,))
+    init_db(c)
+    init_db(c)  # idempotent
+    kept = c.execute("SELECT s.snapshot_json FROM excel_exports e JOIN excel_snapshots s ON s.sha = e.snapshot_sha "
+                     "WHERE e.export_id = 'exp-old'").fetchone()
+    assert kept and kept[0] == snap                                         # old baseline still usable for merging
+    assert c.execute("SELECT COUNT(*) FROM excel_exports_v2_legacy").fetchone()[0] == 2   # nothing deleted
+    r = xs.sync_once(c, tmp_path / "linked" / "inventory.xlsx", apply=True, policy="merge_delta")
+    assert r["status"] == "exported", r
+    c.close()

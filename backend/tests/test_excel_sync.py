@@ -1010,3 +1010,18 @@ def test_f1_high_frequency_uses_with_concurrent_human_saves_preserve_every_edit(
         assert excel_stock(path, pid) == inv.get_product(cs, pid)["stock_qty"]
     check_invariants(cs)
     cs.close()
+
+
+def test_formula_text_in_inventory_export_is_text_and_round_trips(env):
+    """Independent pre-merge review: product_name '=HYPERLINK(..)' and a note '=1+2' were exported as live formulas."""
+    conn, path = env
+    evil = '=HYPERLINK("http://evil.example","click")'
+    conn.execute("UPDATE products SET product_name = ?, location = '=1+2' WHERE product_id = ?", (evil, S))
+    inv.use_stock(conn, product_id=S, quantity=1, idempotency_key=uuid.uuid4().hex, confirmed=True, note="@SUM(A1)")
+    assert sync(conn, path)["status"] == "exported"
+    wb = load_workbook(path)
+    cells = [c for ws in (wb["inventory"], wb["transactions"]) for row in ws.iter_rows() for c in row]
+    assert not [c.coordinate for c in cells if c.data_type == "f"]
+    assert evil in [c.value for c in cells] and "=1+2" in [c.value for c in cells] and "@SUM(A1)" in [c.value for c in cells]
+    assert sync(conn, path)["status"] == "up_to_date"              # read back unchanged: no phantom edit
+    assert inv.get_product(conn, S)["product_name"] == evil
