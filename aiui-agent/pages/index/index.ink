@@ -30,6 +30,11 @@ export default {
     return this.recheck();
   },
 
+  onNetworkStatus(event) {
+    if (this.data.connState === 'LOCAL' || !event) return;
+    return this.recheck(); // 'online' is not proof of reachability: always re-check for real
+  },
+
   async recheck() {
     if (this.data.checking) return;
     const { t } = this.data;

@@ -128,6 +128,21 @@ export async function task1Scenarios(ctx) {
       assert(rt.storage.get('inv.pendingOp.v1') === undefined, 'journal cleared');
       assert(await be.stock(SENSOR) === before - 1, 'exactly one decrement');
     });
+
+    await check('TASK1 onNetworkStatus: offline flips badge without a request; online re-checks for real', async () => {
+      const calls = [];
+      const spy = async (url, init) => { calls.push(String(url)); return fetch(url, init); };
+      const p = await openPage(ws, INV, makeRuntime({ fetch: spy }));
+      assert(p.data().connState === 'CONNECTED', 'starts connected');
+      const n = calls.length;
+      await p.call('onNetworkStatus', { online: false, status: 'offline' });
+      assert(p.data().connState === 'OFFLINE' && calls.length === n, 'offline without a network call');
+      await p.call('selectProduct', { id: SENSOR });
+      await p.call('askUseOne');
+      assert(p.data().view !== 'confirm', 'use blocked after offline event');
+      await p.call('onNetworkStatus', { online: true, status: 'online' });
+      assert(p.data().connState === 'CONNECTED' && calls.some((u, i) => i >= n && u.endsWith('/connection-check')), 'online -> real re-check');
+    });
   } finally {
     await be.stop();
   }

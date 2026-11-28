@@ -88,6 +88,19 @@ export default {
     await this.loadProducts();
   },
 
+  // Documented Page lifecycle (events.md "Network Status"). 'online' does not prove the server is
+  // reachable, so it only triggers a real re-check; 'offline' flips the badge at once (no request).
+  onNetworkStatus(event) {
+    if (this.backend.mode !== 'SERVER' || !event) return;
+    if (event.online === false || event.status === 'offline') {
+      const c = { state: 'OFFLINE', reason: 'NETWORK_OFFLINE', checkedAt: new Date().toISOString(), host: (this.conn && this.conn.host) || '', latencyMs: null };
+      this.conn = c;
+      this.setData({ connState: 'OFFLINE', modeText: connectionText(c, this.data.t) });
+      return;
+    }
+    return this.recheck();
+  },
+
   serverUnavailable() {
     return this.backend.mode === 'SERVER' && this.data.connState !== 'CONNECTED';
   },
