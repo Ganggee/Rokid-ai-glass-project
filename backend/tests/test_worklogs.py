@@ -509,8 +509,28 @@ def test_not_done_words_do_not_misfire(text, kind):
     assert wp.classify(text) == kind
 
 
+ROUND4_NOT_DONE = ("부분 교체함, 일부만 교체함, 한 개만 교체함, 교체 반만 함, 교체 거의 다 함, 교체 일부 완료, 교체 절반 완료, 교체했음?, "
+                   "교체 완료?, 교체하려고 했음, 교체하려고 함, 교체하기로 함, 교체는 김 대리가 하기로 함, 교체는 다음 담당자가 함, "
+                   "교체할지 고민함, 교체했으면 함, 교체하자고 함, 교체 안내함, 교체 권고함, 교체 검토함, 교체 문의함, 교체했는지 확인함, "
+                   "교체했나 확인함, 교체 완료 표시만 함, 교체한 걸로 기억함, 교체가 됐는지 봐야 함, 교체를 시작함, 교체 시작했음, "
+                   "교체 착수함, 교체 진행함, 교체 승인 대기함").split(", ")
+
+
+@pytest.mark.parametrize("text", ROUND4_NOT_DONE)
+def test_round4_partial_intended_or_other_verb_is_never_done(text):
+    """Independent review round 4: 31 phrasings that ended in '함' or a completion word after another verb."""
+    r = wp.structure(text, today=date(2026, 11, 29), work_date="2026-11-29")
+    assert r["actions_completed"] == [] and r["status"] == "확인 필요", r
+
+
+def test_done_then_fell_out_again_needs_a_check():
+    r = wp.structure("센서 교체했지만 다시 빠짐", today=date(2026, 11, 29), work_date="2026-11-29")
+    assert r["status"] == "확인 필요" and "다시 빠짐" in r["observations"], r
+
+
 @pytest.mark.parametrize("text", ["센서 3개 교체했음", "센서 교체 완료", "고장 없이 교체 완료", "연기 감지기 교체했음", "패치 충전함",
-                                  "세척 완료했습니다", "부착 완료됨"])
+                                  "세척 완료했습니다", "부착 완료됨", "교체하였음", "교체하였습니다", "교체 끝", "교체해 둠",
+                                  "교체해놨음", "교체됨"])
 def test_plain_completion_is_still_done(text):
     r = wp.structure(text, today=date(2026, 11, 29), work_date="2026-11-29")
     assert len(r["actions_completed"]) == 1 and r["status"] == "조치 완료", r

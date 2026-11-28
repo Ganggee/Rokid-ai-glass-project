@@ -40,10 +40,13 @@ NO_NEED = re.compile(r"필요\s*(없|X|x\b|하지\s*않)")
 # independent review round 3: a blacklist of "not done" words can never be complete. 'Completed' therefore needs a
 # plain completion ENDING and no attempt / obligation / hearsay / maybe / pending / '(X)' word anywhere; any other
 # clause with an action is 'completion unclear', which the person settles with one tap on the HUD (safe side).
-DONE_END = re.compile(r"(했음|했다|했습니다|했어요|했어|했고|했으며|했으나|했지만|했는데|함|완료|완료함|완료했음|완료했다|완료했습니다|"
-                      r"완료됨|완료되었음|완료되었습니다|됐음|됐다|되었음|되었습니다|마쳤음|마쳤다|마침|끝냈음|끝냈다|끝남|끝났음)\s*[.!]?$")
+_DONE_ENDINGS = (r"했음|했다|했습니다|했어요|했어|했고|했으며|했으나|했지만|했는데|하였음|하였다|하였습니다|함|해\s*둠|해\s*뒀음|"
+                 r"해\s*놨음|해\s*놓았음|됨|됐음|됐다|되었음|되었습니다|완료|완료함|완료했음|완료했다|완료했습니다|완료됨|완료되었음|"
+                 r"완료되었습니다|끝|끝남|끝났음|마침|마쳤음|마쳤다")
 HEDGE = re.compile(r"(시도|뻔|어야|라던|다던|다더|더라|라더|라고|다고|(ㄹ|을|할|될|됐을|했을)\s*수|여부|확인\s*전|\(\s*x\s*\)|"
-                   r"\bx\s*\)|모름|모르|같음|같다|듯|보류|아마|추정|예상)", re.I)
+                   r"\bx\s*\)|모름|모르|같음|같다|듯|보류|아마|추정|예상|\?|"
+                   # round 4: partial / conditional / intention
+                   r"부분|일부|절반|반만|거의|[가-힣]만\s|(으|하|되)면|려고|기로|자고)", re.I)
 FUTURE = ("필요", "예정", "해야", "할 것", "할것", "하겠", "할게", "할께", "요청", "내일", "모레", "다음 주", "다음주",
           "다음에", "추후", "나중에", "준비할", "보충할", "주문할", "바람", "요망", "부탁", "해 주세요", "해주세요")
 COMPLETED = re.compile(r"(했음|했다|했습니다|했어요|했고|했으며|했으나|했지만|했는데|했어|됐음|됐다|되었음|되었습니다|완료|마쳤|끝냈|끝났|"
@@ -51,8 +54,12 @@ COMPLETED = re.compile(r"(했음|했다|했습니다|했어요|했고|했으며|
                        r"청소|준비|주문)함)")
 ACTION_STEMS = ("교체", "보충", "수리", "세척", "충전", "설치", "회수", "전달", "정리", "반납", "폐기", "소독", "조치", "교환",
                 "재부착", "부착", "연결", "업데이트", "포장", "발송", "청소", "준비", "주문")
+# round 4: the completion ending must follow the ACTION itself ('교체함', '교체는 했으나', '세척 완료했습니다'), not another
+# verb after it ('교체 안내함', '교체하려고 함', '교체를 시작함', '교체 검토함' are not a done replacement)
+DONE_END = re.compile(r"(" + "|".join(ACTION_STEMS) + r")(을|를|은|는|도|이|가)?\s*(완료\s*)?(" + _DONE_ENDINGS + r")\s*[.!]?$")
 CONTEXT_STEMS = ("확인", "점검", "방문", "운영", "교육", "참석", "진행")
-PROBLEM = ("부족", "누락", "파손", "고장", "불량", "오염", "손상", "분실", "만료", "미작동", "깨짐", "찢어", "결함", "오작동")
+PROBLEM = ("부족", "누락", "파손", "고장", "불량", "오염", "손상", "분실", "만료", "미작동", "깨짐", "찢어", "결함", "오작동",
+           "빠짐", "빠졌")  # round 4: '교체했지만 다시 빠짐' must not end as '조치 완료'
 NORMAL_RE = re.compile(r"(정상|양호|이상\s*없|문제\s*없|이상\s*무)")
 PROBLEM_RE = re.compile(r"(" + "|".join(PROBLEM) + r"|이상(?!\s*(없|무))|문제(?!\s*없))")
 PREDICATE_HAGO = ("부족", "정상", "확인", "점검", "교체", "보충", "준비", "필요", "이상", "완료", "세척", "충전", "설치", "회수",
@@ -89,7 +96,7 @@ def _split(text: str) -> list[str]:
     t = re.sub(r"(\S+?)이고\s+", lambda m: m.group(0).rstrip() + "\n" if m.group(1) in PREDICATE_HAGO else m.group(0), t)
     t = re.sub(r"\s*그리고\s+", "\n", t)
     t = re.sub(r"(\S+(?:했으나|했지만|했는데|으나|지만))\s+", r"\1\n", t)  # contrast: "교체는 했으나 / 센서 교체 필요"
-    parts = re.split(r"[.!?;\n,、]+", t)
+    parts = re.split(r"(?<=\?)\s*|[.!;\n,、]+", t)  # round 4: a '?' stays on its clause ("교체했음?" is a question)
     return [p.strip() for p in parts if p and p.strip()]
 
 
