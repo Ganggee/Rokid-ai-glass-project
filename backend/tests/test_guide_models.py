@@ -108,6 +108,11 @@ def test_other_model_named_in_question_is_detected(pid, q, other):
 
 
 @pytest.mark.parametrize("pid,q", [("DEMO-X100", "CR2032 배터리 교체"), ("DEMO-Y200", "Y200 연결 방법"),
-                                   ("CARESENS-AIR", "케어센스 에어 센서 부착")])
+                                   ("CARESENS-AIR", "케어센스 에어 센서 부착"),
+                                   # independent review round 3: codes that are not models
+                                   ("DEMO-X100", "X100 오류 E101이 떠요"), ("DEMO-X100", "X100 배터리 CR2032 교체 방법"),
+                                   ("HICARDI-M350", "하이카디 M350 IP67 방수"), ("HICARDI-M350", "M350 M3 나사"),
+                                   ("CARESENS-AIR", "케어센스 에어 오류 E02"), ("DR-NOON", "닥터눈 LR44 전지 P100 R134 B12 D-30"),
+                                   ("DEMO-Y200", "Y200 AB1234 부품")])
 def test_own_model_or_part_number_is_not_a_mismatch(pid, q):
     assert gs.other_model_in_question(q, gs.by_id(pid)) is None

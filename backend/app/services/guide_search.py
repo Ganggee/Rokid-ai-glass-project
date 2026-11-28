@@ -100,22 +100,27 @@ def model_conflict(product: dict, model: str | None) -> bool:
 _MODEL_TOKEN = re.compile(r"(?<![a-z0-9])([a-z]{1,3})[\s\-]?(\d{2,4})([a-z]?)(?![a-z0-9])")
 
 
+def _model_shape(m: str) -> tuple[str, int] | None:
+    x = re.fullmatch(r"([a-z]{1,3})(\d{2,4})[a-z]?", norm_model(m))
+    return (x.group(1), len(x.group(2))) if x else None
+
+
 def other_model_in_question(question: str, product: dict) -> str | None:
-    """A model code in the question that is not the selected product's model, e.g. 'X200' while X100 is selected.
-    Counted only when it looks like the same product line (same letter prefix) or the product's family is named,
-    so part numbers such as 'CR2032' do not trigger it."""
+    """A model code in the question that is not the selected product's model.
+
+    Counted only when the code has the SHAPE of a catalog model (same letters + same number of digits as X100,
+    Y200 or M350 - so X200 counts while Y200 is selected) or is another catalog product's name. Error codes
+    (E101), batteries (CR2032, LR44), ratings (IP67) and screws (M3) are not models and never trigger it
+    (independent review round 3: the 'family named -> any code' and 'one letter + 3 digits' rules refused them)."""
     q = unicodedata.normalize("NFKC", question or "").lower()
     own = norm_model(product["model"])
-    own_letters = re.match(r"[a-z]*", own).group(0)
-    family_named = any(a in q for a in product["family_aliases"] + product["aliases"] + (product["name"].lower(),))
+    shapes = {sh for p in CATALOG if (sh := _model_shape(p["model"]))}
     others = {norm_model(p["model"]) for p in CATALOG if p["product_id"] != product["product_id"]}
     for m in _MODEL_TOKEN.finditer(q):
         tok = m.group(1) + m.group(2) + m.group(3)
         if tok == own:
             continue
-        # independent review: 'X200' while DEMO-Y200 is selected (different letters, no family name) was answered
-        device_like = len(m.group(1)) == 1 and len(m.group(2)) == 3  # X200 / M350 style; CR2032 is not
-        if tok in others or device_like or (own_letters and m.group(1) == own_letters) or family_named:
+        if tok in others or (m.group(1), len(m.group(2))) in shapes:
             return tok.upper()
     own_names = set(product["aliases"]) | {product["name"].lower()}
     for p in CATALOG:  # another catalog product named by name (not by a shared family word)

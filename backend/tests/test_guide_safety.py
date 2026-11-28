@@ -154,3 +154,36 @@ def test_reviewer_api_attack_and_reordered_steps_fall_back(tmp_path):
     swapped = [ALL4["steps"][0], ALL4["steps"][2], ALL4["steps"][1], ALL4["steps"][3]]   # restart before distance
     r = _ask_llm(tmp_path / "b", lambda s0: _reply(s0, swapped))
     assert r["mode"] == "extractive" and any(w.startswith("llm_changed_step_order") for w in r["warnings"]), r["warnings"]
+
+
+# independent review round 3
+def test_signs_and_decimals_are_kept_and_compared():
+    src = ["-20°C 이하에서는 본체를 보관하지 마십시오.\n1.5미터 이상 높이에서 떨어뜨리지 마십시오."]
+    assert ga._sentences(src[0]) == ["-20°C 이하에서는 본체를 보관하지 마십시오.", "1.5미터 이상 높이에서 떨어뜨리지 마십시오."]
+    ok, _, matched = ga.check_meaning("-20°C 이하에서는 본체를 보관하지 마십시오.", src)
+    assert ok and matched == ["-20°C 이하에서는 본체를 보관하지 마십시오."]          # shown with the sign
+    assert ga._grounded("20°C 이하에서는 본체를 보관하지 마십시오.", src) is False
+    assert ga._grounded("15미터 이상 높이에서 떨어뜨리지 마십시오.", src) is False
+    assert ga._grounded("1. 5미터 이상 높이에서 떨어뜨리지 마십시오.", src) is False
+
+
+OTHER = "본체 전원 버튼을 3초간 눌러 파란색 표시등이 깜박이게 합니다."   # p.3 pairing step, not a p.5 step
+
+
+@pytest.mark.parametrize("steps,warning", [
+    (ALL4["steps"][:2] + [{"title": "x", "body": OTHER}] + ALL4["steps"][2:], "llm_added_sentence"),  # other procedure
+    ([ALL4["steps"][3]] + ALL4["steps"], "llm_repeated_step"),                          # 'contact staff' first
+])
+def test_inserted_or_repeated_sentences_fall_back(tmp_path, steps, warning):
+    def reply(s0):
+        cid5, cid3 = _chunk_id(s0), _chunk_id(s0, page=3)
+        return json.dumps({"answer": OTHER, "steps": [{**st, "chunk_ids": [cid3 if st["body"] == OTHER else cid5]}
+                                                      for st in steps]}, ensure_ascii=False)
+    r = _ask_llm(tmp_path, reply)
+    assert r["mode"] == "extractive" and [x["body"] for x in r["steps"]] == EXTRACTIVE
+    assert any(w.startswith(warning) for w in r["warnings"]), r["warnings"]
+
+
+def test_llm_framing_sentence_is_never_shown(tmp_path):
+    r = _ask_llm(tmp_path, lambda s0: _reply(s0, ALL4["steps"], answer=OTHER))
+    assert r["mode"] == "llm" and OTHER not in r["answer"]

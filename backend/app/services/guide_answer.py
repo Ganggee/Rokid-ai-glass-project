@@ -200,7 +200,7 @@ _OPP_RE = [(i, re.compile(a), re.compile(b)) for i, (a, b) in enumerate(_OPPOSIT
 def _sentences(text: str) -> list[str]:
     out = []
     for line in re.split(r"\n+", text or ""):
-        line = re.sub(r"^\s*(#+\s*|\d+[.)]\s*|[-*•]\s*)", "", line).strip()
+        line = re.sub(r"^\s*(#+\s+|\d{1,2}[.)]\s+|[-*•]\s+)", "", line).strip()  # '-20°C', '1.5미터' are kept
         out += [x.strip() for x in re.split(r"(?<=[.!?。])\s+", line) if x.strip()]
     return out
 
@@ -257,12 +257,14 @@ def meaning_diff(body_sentence: str, source_sentence: str) -> str | None:
     return None
 
 
-_PUNCT = re.compile(r"[\s.,!?。·:;'\"“”‘’()\[\]{}<>~\-–—]+")
+_PUNCT = re.compile(r"[\s,!?。·;'\"“”‘’()\[\]{}<>]+")
 
 
 def _norm(s: str) -> str:
-    """Only spacing and punctuation may differ; every word, particle, number and ending must be the manual's."""
-    return _PUNCT.sub("", unicodedata.normalize("NFC", s or "")).lower()
+    """Only spacing and sentence punctuation may differ. Signs, decimals and ranges ('-20', '1.5', '5~35', '1:30',
+    '1/2') are part of the text; a '.' is dropped only when it is not between digits."""
+    t = _PUNCT.sub("", unicodedata.normalize("NFC", s or "")).lower()
+    return re.sub(r"(?<!\d)\.|\.(?!\d)", "", t)
 
 
 def check_meaning(body: str, sources: list[str]) -> tuple[bool, str | None, list[str]]:
@@ -323,22 +325,23 @@ def llm_steps(settings, question: str, hits: list[dict],
                       "citations": [_cite(by_id[i]) for i in ids]})
     if not steps:
         return None, None, warnings + ["llm_reply_had_no_grounded_steps - manual excerpt shown"]
-    last = -1
-    for e in extractive or []:  # every sentence of every manual step, in the manual's order
-        for sent in _sentences(e["body"]) or [e["body"]]:
-            n = _norm(sent)
-            if n not in seq:
-                kind = "llm_omitted_protected_step" if is_protected(sent) else "llm_omitted_step"
-                return None, None, warnings + [f"{kind}:'{sent[:30]}' - manual lines shown"]
-            pos = seq.index(n, last + 1) if n in seq[last + 1:] else -1
-            if pos < 0:
-                return None, None, warnings + [f"llm_changed_step_order:'{sent[:30]}' - manual lines shown"]
-            last = pos
-    answer = str(data.get("answer") or "")[:300]
-    manual = {_norm(x) for h in hits for x in _sentences(h["content"])}
-    if answer and not all(_norm(x) in manual for x in _sentences(answer)):
-        answer = ""  # the framing sentence is also either a manual sentence or not shown
-    return steps, answer, warnings
+    # independent review round 3: sentences from another procedure, a repeated step or the framing sentence could
+    # still change what the wearer does first. The LLM answer is used only when its sentences are EXACTLY the manual
+    # steps' sentences, once each, in the manual's order (it may only group them). Anything else -> manual lines.
+    want = [_norm(x) for e in (extractive or []) for x in (_sentences(e["body"]) or [e["body"]])]
+    if want and seq != want:
+        extra = [x for x in seq if x not in want]
+        missing = [x for x in want if x not in seq]
+        if missing:
+            m = next(x for e in extractive for x in (_sentences(e["body"]) or [e["body"]]) if _norm(x) in missing)
+            kind = "llm_omitted_protected_step" if is_protected(m) else "llm_omitted_step"
+            return None, None, warnings + [f"{kind}:'{m[:30]}' - manual lines shown"]
+        if extra:
+            return None, None, warnings + ["llm_added_sentence_not_in_the_steps - manual lines shown"]
+        if len(seq) != len(set(seq)):
+            return None, None, warnings + ["llm_repeated_step - manual lines shown"]
+        return None, None, warnings + ["llm_changed_step_order - manual lines shown"]
+    return steps, "", warnings  # the framing sentence is never taken from the LLM
 
 
 # ------------------------------------------------------------------ main entry
