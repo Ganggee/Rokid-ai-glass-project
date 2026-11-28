@@ -74,7 +74,7 @@
 | task1 (#2) | 959f554 | **254 passed** | 0 | **42/42** |
 | task2 (#3) | 60d8d9e | **319 passed** | 0 | **50/50** |
 | task4 (#4) | 9ae74e7 | **464 passed** | 0 | **60/60** |
-| task3 (#5) | 4ba6928 (+ 이 문서 커밋) | **588 passed** | 0 | **65/65** |
+| task3 (#5) | 711563b | **588 passed** | 0 | **65/65** |
 
 - `ruff check backend scripts aiui-agent/tests` 통과.
 - CI 경고 1건: starlette `TestClient`의 httpx 사용 지원 종료 예고(외부 라이브러리, 동작 영향 없음).
@@ -132,11 +132,13 @@ MERGE READY의 범위: 서버·AIUI 페이지 로직의 PoC 기능과 안전 규
 
 ## F. GitHub 상태
 
-| PR | 브랜치 → 기준 | 상태 | 최신 CI |
-|---|---|---|---|
-| #2 | task1 → `main` | open, 병합 안 함 | (갱신) |
-| #3 | task2 → task1 | open | (갱신) |
-| #4 | task4 → task2 | open | (갱신) |
-| #5 | task3 → task4 | open | (갱신) |
+| PR | 브랜치 → 기준 | 머리 커밋 | 상태 | 최신 CI (push·pull_request 모두) |
+|---|---|---|---|---|
+| #2 | task1 → `main` | 959f554 | open, 병합 안 함 | 성공: backend 254 passed, aiui-agent 42/42 |
+| #3 | task2 → task1 | 60d8d9e | open | 성공: 319 passed, 50/50 |
+| #4 | task4 → task2 | 9ae74e7 | open | 성공: 464 passed, 60/60 |
+| #5 | task3 → task4 | 711563b (이 문서 이전) | open | 성공: 588 passed, 65/65 |
+
+- 모든 푸시는 일반 푸시(fast-forward). 강제 푸시·rebase·이력 재작성 없음. `main` 변경 없음.
 
 병합 순서(사용자 승인 후): #2 → #3 → #4 → #5. 각 단계 후 다음 PR의 기준이 자동으로 바뀌는지 확인하고 CI를 다시 확인합니다.
