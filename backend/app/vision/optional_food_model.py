@@ -74,3 +74,29 @@ def plugin_status(name: str) -> dict[str, Any]:
         return {"plugin": "none", "available": False, "reason": "FOOD_MODEL_PLUGIN=none"}
     ok, reason = plugin.available()
     return {"plugin": plugin.name, "available": ok, "reason": reason}
+
+
+def measure_with_plugin(before_masks: list[dict[str, Any]], after_masks: list[dict[str, Any]], region_mask: np.ndarray,
+                        name: str, scale: float):
+    """Area of the model mask that covers the region in the before photo, and of the after-photo mask that overlaps
+    it (photos already aligned). Returns None when the model found nothing in the region (caller falls back)."""
+    from .interfaces import RegionMeasurement
+
+    best_b, best_bi = None, 0
+    for m in before_masks:
+        inter = int((m["mask"] & region_mask).sum())
+        if inter > best_bi:
+            best_b, best_bi = m["mask"], inter
+    if best_b is None or best_bi < 400:
+        return None
+    food_b = best_b & region_mask
+    best_ai, food_a = 0, None
+    for m in after_masks:
+        inter = int((m["mask"] & food_b).sum())
+        if inter > best_ai:
+            best_ai, food_a = inter, m["mask"] & region_mask
+    inv = 1.0 / (scale * scale)
+    b_px = float(food_b.sum())
+    a_px = float(food_a.sum()) if food_a is not None else 0.0
+    warnings = [] if food_a is not None else ["model_found_no_after_mask_for_this_food (counted as fully eaten area)"]
+    return RegionMeasurement(b_px * inv, a_px * inv, f"model_mask_{name}", warnings)

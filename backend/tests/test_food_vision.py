@@ -256,7 +256,7 @@ def test_http_errors_map_to_statuses():
         return urllib.error.HTTPError("u", code, "x", {}, io.BytesIO(body.encode()))
 
     assert fv._classify_http(err(400, '{"error":"model does not support image input"}')) == "image_unsupported"
-    assert fv._classify_http(err(401, "bad key")) == "model_unavailable"
+    assert fv._classify_http(err(401, "bad key")) == "auth_failed"  # pre-merge review MEAL-01: own status
     assert fv._classify_http(err(400, "bad request")) == "prompt_error"
     assert fv._classify_http(err(500, "")) == "provider_error"
 

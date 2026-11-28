@@ -44,3 +44,10 @@
 - 모델 박스는 힌트. 정확한 음식 윤곽은 OpenCV 후보 또는 PC 관리자 화면의 수동 박스에 의존.
 - 기본 Rokid 비서의 인식 결과는 사용하지 않음(가져올 API 없음).
 - 기기 모델에 사진이 어디로 전송되는지(호스트/클라우드), 비용·보관 정책은 Rokid 문서에 없음 → 확인 필요.
+
+## 병합 전 재점검 (2026-11-29)
+| ID | 내용 | 결과 |
+|---|---|---|
+| MEAL-01 | 401/403은 `auth_failed`로 따로 표시(이전에는 `model_unavailable`로 섞임). 음식 1개·같은 음식 두 곳·mock과 실제 구분 테스트 추가 | 수정 · BACKEND PASS. 실제 모델 음식 인식은 여전히 **NOT VERIFIED** |
+| MEAL-02 | `method=model`에서 플러그인이 "사용 가능"이어도 `masks()`가 한 번도 호출되지 않았음(재현: 호출 0회). 이제 식전·식후 사진을 플러그인으로 분할해 영역 면적을 계산(`analysis_method: model_mask_<name>`), 실패·영역 내 마스크 없음이면 OpenCV + `model_plugin.fallback_reason` | 수정 · 가짜 플러그인으로 BACKEND PASS. 실제 SAM 2 실행·정확도 **NOT VERIFIED**(torch·가중치 없음) |
+| MEAL-03 | 같은 영역을 두 음식으로 넣으면 합계가 두 배(재현: 18.6 + 18.6 = 37.2 kcal, totals_complete=true). 이제 겹치는 항목은 각각 표시하되 합계에서 제외(`counted_in_totals: false`, 경고). 음식별 `recognition_status`와 `intake_status`를 따로 표시 | 수정 · BACKEND PASS |

@@ -41,7 +41,7 @@
 | 음식 **이름** 후보 (무엇) | `backend/app/services/food_vision.py`, `aiui-agent/lib/food-vision-client.js` | 프롬프트 `food-v1`은 두 파일에 같은 문자열(테스트가 비교) |
 | 세션 연결·기록 | `backend/app/services/meal_recognition.py` | 항목을 쓰지 않음. 사람이 확인한 뒤 `/items` |
 | 음식 **영역** (어디) | `backend/app/vision/baseline_opencv.py` (기존) | 모델 박스는 힌트일 뿐 마스크로 쓰지 않음 |
-| 선택 분할 모델 | `backend/app/vision/optional_food_model.py` (기존) | SAM 2 미설치가 기본. `model_plugin.available=false`가 결과에 그대로 나옴. FoodSAM 필수 아님 |
+| 선택 분할 모델 | `backend/app/vision/optional_food_model.py` (기존 + 연결) | `method=model`이고 플러그인이 있으면 식전·식후 마스크로 면적 계산(`model_mask_<name>`), 없거나 실패하면 OpenCV. 결과 `model_plugin{requested, available, used, fallback_reason}`. SAM 2 미설치가 기본, FoodSAM 필수 아님 |
 | 영양 조회 | `backend/app/services/nutrition_lookup.py` (기존) | 텍스트 CSV. 이미지는 넣지 않음. 100 mL 기준 행은 값 비움(100 g 환산 안 함) |
 | 섭취 계산 | `backend/app/services/meal_comparison.py` (기존 + 증분) | g은 초기 제공량이 있을 때만, 영양은 g + 100 g당 값이 있을 때만 |
 

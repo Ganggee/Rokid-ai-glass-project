@@ -21,6 +21,7 @@ from .. import errors
 from ..db import utcnow, write_transaction
 from ..errors import ApiError
 from ..vision import baseline_opencv as cvb
+from ..vision import optional_food_model as ofm
 from ..vision.optional_food_model import plugin_status
 from . import nutrition_lookup
 from .image_io import IncomingImage
@@ -304,10 +305,21 @@ def analyze(conn: sqlite3.Connection, upload_dir: Path, sid: str, method: str = 
             image_warnings.append(f"{name}_photo_blurry")
 
     model = plugin_status(model_plugin)
+    model["requested"], model["used"], model["fallback_reason"] = method == "model", False, None
     method_note = None
+    plugin_masks = None
     if method == "model" and not model["available"]:
         method_note = f"model plugin unavailable ({model['reason']}); fell back to OpenCV baseline"
+        model["fallback_reason"] = model["reason"]
         image_warnings.append(method_note)
+    elif method == "model":
+        # pre-merge review MEAL-02: the plugin really segments both photos; any failure -> OpenCV, stated
+        try:
+            plug = ofm.get_plugin(model_plugin)
+            plugin_masks = (plug.masks(before), plug.masks(after_aligned), plug.name)
+        except Exception as exc:  # noqa: BLE001 - heavy optional model must never break the analysis
+            model["fallback_reason"] = f"plugin failed: {type(exc).__name__}: {str(exc)[:80]}"
+            image_warnings.append(f"model plugin failed ({type(exc).__name__}); fell back to OpenCV baseline")
 
     items = _items(conn, sid)
     foods = []
@@ -336,7 +348,16 @@ def analyze(conn: sqlite3.Connection, upload_dir: Path, sid: str, method: str = 
         if it.get("before_region") and it.get("after_region") and method in ("auto", "manual", "model"):
             m = cvb.measure_manual(it["before_region"], it["after_region"], alignment)
         elif it.get("before_region") and method != "manual":
-            m = cvb.measure_auto_region(before, after_aligned, it["before_region"], s_b)
+            m = None
+            if plugin_masks is not None:
+                m = ofm.measure_with_plugin(plugin_masks[0], plugin_masks[1],
+                                            cvb.region_mask(before.shape, it["before_region"], s_b), plugin_masks[2], s_b)
+                if m is None:
+                    warnings.append("model_found_no_mask_in_region - OpenCV baseline used for this food")
+                else:
+                    model["used"] = True
+            if m is None:
+                m = cvb.measure_auto_region(before, after_aligned, it["before_region"], s_b)
         else:
             m = cvb.RegionMeasurement(None, None, "none",
                                       ["no_region_for_item - draw the food region (manual) or use a detected region"])
@@ -367,21 +388,36 @@ def analyze(conn: sqlite3.Connection, upload_dir: Path, sid: str, method: str = 
         f["_box"] = _bbox_of_region(it.get("before_region"))
         foods.append(f)
 
+    overlapping: set[int] = set()
     for i, a in enumerate(foods):  # never merge two foods that share an area: warn and keep both (Task 2 P0-B)
-        for b in foods[i + 1:]:
+        for j in range(i + 1, len(foods)):
+            b = foods[j]
             if a["_box"] and b["_box"] and _iou(a["_box"], b["_box"]) > 0.25:
                 a["warnings"].append(f"region_overlaps_with:{b['label']} - counted separately, verify regions")
                 b["warnings"].append(f"region_overlaps_with:{a['label']} - counted separately, verify regions")
-    for f in foods:
+                overlapping |= {i, j}
+    for i, f in enumerate(foods):
         f.pop("_box", None)
         f["unknown_reason"] = unknown_reason(f)
+        # pre-merge review MEAL-03: a shared area must not be summed twice -> both left out of totals until fixed
+        f["counted_in_totals"] = i not in overlapping
+        src = f.get("recognition_source")
+        f["recognition_status"] = ("unlabeled" if f["label"].startswith("UNLABELED") else
+                                   "ai_suggested_confirmed" if src in ("on_device_vlm", "external_vlm") else
+                                   "demo_suggested_confirmed" if src == "demo" else "manual_label")
+        f["intake_status"] = ("not_computable" if f["estimated_consumed_ratio"] is None else
+                              "estimated_with_nutrients" if f["kcal"] is not None else
+                              "estimated_grams_only" if f["estimated_consumed_grams"] is not None else "ratio_only")
+    if overlapping:
+        image_warnings.append("overlapping_regions_excluded_from_totals: "
+                              + ", ".join(sorted({foods[i]["label"] for i in overlapping})) + " - fix the regions")
 
     def total(key):
-        vals = [f[key] for f in foods if f[key] is not None]
+        vals = [f[key] for f in foods if f[key] is not None and f["counted_in_totals"]]
         return round(sum(vals), 1) if vals else None
 
     totals = {k: total(k) for k in ("estimated_consumed_grams", "kcal", "carbs_g", "protein_g", "fat_g")}
-    totals_complete = bool(foods) and all(f["kcal"] is not None for f in foods)
+    totals_complete = bool(foods) and all(f["kcal"] is not None and f["counted_in_totals"] for f in foods)
     confidence = "low"
     if alignment.status == "ok" and alignment.inlier_ratio >= 0.4 and not image_warnings \
             and all(not f["warnings"] for f in foods):
