@@ -42,10 +42,11 @@ function withTimeout(promise, ms, onTimeout) {
 
 export async function request(path, options) {
   const opts = options || {};
-  if (!isServerConfigured()) {
+  if (opts.noAuth ? !CONFIG.API_BASE_URL : !isServerConfigured()) {
     return { ok: false, status: 0, data: null, error: { kind: 'NOT_CONFIGURED', message: 'API_BASE_URL/API_TOKEN not set' } };
   }
-  const headers = { Authorization: 'Bearer ' + CONFIG.API_TOKEN, Accept: 'application/json' };
+  const headers = { Accept: 'application/json' };
+  if (!opts.noAuth) headers.Authorization = 'Bearer ' + CONFIG.API_TOKEN;
   let body;
   if (opts.formData) {
     body = opts.formData; // let the runtime set the multipart boundary

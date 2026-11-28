@@ -23,6 +23,7 @@ Auth: every `/api/v1/*` call needs `Authorization: Bearer <API_TOKEN>`.
 | Method | Path | 설명 |
 |---|---|---|
 | GET | `/health` | 공개. 상태·제품 수 |
+| GET | `/api/v1/inventory/connection-check` | **인증 필요, 읽기 전용.** 안경 연결 배지용. 200이면 네트워크·TLS·토큰·SQLite 읽기가 모두 동작함. `{ok, server_time, version, products, excel_sync:{enabled, state, reason_text, pending_export, change_seq, exported_seq}}` (Task 1 P0-A) |
 | GET | `/api/v1/inventory/products?query=` | 이름/ID/별칭/분류/코드 검색 |
 | GET | `/api/v1/inventory/products/{product_id}` | 단건 |
 | POST | `/api/v1/inventory/use` | `{product_id, quantity, idempotency_key, confirmed, client_timestamp?, source?, note?}` → `{product, transaction, replayed}` |

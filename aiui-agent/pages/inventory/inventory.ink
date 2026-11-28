@@ -1,12 +1,13 @@
 <script def>
 {
   "navigationBarTitleText": "Inventory",
-  "description": "Find a product (list, QR/barcode photo, product photo, voice), show its stock and record use after an explicit confirmation. Stock persists on the server (SERVER mode) or in device storage (LOCAL DEMO mode)."
+  "description": "Find a product (list, QR/barcode photo, product photo, voice), show its stock and record use after an explicit confirmation. Stock persists on the server (SERVER mode) or in device storage (LOCAL DEMO mode). The header shows the real connection state; use is blocked while the server is not reachable, and each operation ends as done, failed (no change) or uncertain (check status)."
 }
 </script>
 
 <script setup>
-import { describeError, isServerConfigured, serverLabel, uploadImage } from '../../lib/api-client.js';
+import { describeError, uploadImage } from '../../lib/api-client.js';
+import { checkConnection, connectionText, excelText } from '../../lib/connection.js';
 import { parseCommand } from '../../lib/command-parser.js';
 import { capturePhoto, detectCodesOnDevice, recognizeOnce, speechAvailable } from '../../lib/device.js';
 import { CONFIG } from '../../lib/config.js';
@@ -36,6 +37,10 @@ export default {
     history: [],
     pendingText: '',
     lastHeard: '',
+    connState: 'CHECKING',
+    opStatus: '', // '' | done | failed | uncertain
+    opText: '',
+    excelLine: '',
   },
 
   onLoad() {
@@ -43,8 +48,7 @@ export default {
     this.backend = inventoryBackend();
     this.busy = false;
     this.pendingKey = '';
-    const server = isServerConfigured();
-    this.setData({ t, mode: this.backend.mode, modeText: server ? t.modeServer + ' ' + serverLabel() : t.modeLocal });
+    this.setData({ t, mode: this.backend.mode, modeText: t.connChecking });
   },
 
   onShow() {
@@ -52,8 +56,55 @@ export default {
   },
 
   async boot() {
+    const c = await this.refreshConnection();
+    if (this.backend.mode === 'SERVER' && c.state !== 'CONNECTED') {
+      // never reconcile or write while the server is unreachable; show the journal as uncertain
+      if (loadPending()) this.setData({ view: 'pending', pendingText: this.data.t.uncertain });
+      await this.loadProducts();
+      return;
+    }
     await this.recoverPending();
     await this.loadProducts();
+  },
+
+  // ---------------------------------------------------------------- connection badge
+  async refreshConnection() {
+    const { t } = this.data;
+    const c = await checkConnection();
+    this.conn = c;
+    this.setData({ connState: c.state, modeText: connectionText(c, t) });
+    return c;
+  },
+
+  async recheck() {
+    if (this.busy) return;
+    this.busy = true;
+    const c = await this.refreshConnection();
+    this.busy = false;
+    if (this.backend.mode === 'SERVER' && c.state === 'CONNECTED') {
+      this.setData({ message: '' });
+      await this.recoverPending(); // automatic recovery of an uncertain operation once the server is back
+    }
+    await this.loadProducts();
+  },
+
+  serverUnavailable() {
+    return this.backend.mode === 'SERVER' && this.data.connState !== 'CONNECTED';
+  },
+
+  // Excel mirror status after a successful change (server-side export runs asynchronously).
+  async checkExcel(attempts) {
+    const { t } = this.data;
+    if (this.backend.mode !== 'SERVER') { this.setData({ excelLine: '' }); return; }
+    this.setData({ excelLine: t.excelChecking });
+    for (let i = 0; i < (attempts || 3); i++) {
+      const c = await checkConnection();
+      if (c.state !== 'CONNECTED') { this.setData({ excelLine: t.excelAttention + ': ' + connectionText(c, t) }); return; }
+      const line = excelText(c.excel, t);
+      this.setData({ excelLine: line });
+      if (!c.excel || !c.excel.enabled || !c.excel.pending_export) return;
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+    }
   },
 
   // ---------------------------------------------------------------- data loading
@@ -124,9 +175,13 @@ export default {
   // ---------------------------------------------------------------- use flow
   askUse(quantity) {
     if (!this.data.product || this.busy) return;
+    if (this.serverUnavailable()) {
+      this.setData({ opStatus: 'failed', opText: this.data.t.offlineBlocked, message: this.data.t.offlineBlocked });
+      return;
+    }
     const q = typeof quantity === 'number' && quantity > 0 ? quantity : 1;
     this.pendingKey = newIdempotencyKey('use'); // one key per confirmation screen: double taps reuse it
-    this.setData({ view: 'confirm', quantity: q, message: '' });
+    this.setData({ view: 'confirm', quantity: q, message: '', opStatus: '', opText: '', excelLine: '' });
   },
 
   askUseOne() {
@@ -149,16 +204,22 @@ export default {
     if (r.ok) {
       const p = r.data.product;
       this.pendingKey = '';
-      this.setData({ view: 'detail', product: p, busyText: '', message: t.done + ': ' + p.stock_qty + ' ' + p.unit + ' ' + t.remaining });
+      const where = this.backend.mode === 'SERVER' ? t.serverSaved : t.connLocal;
+      this.setData({ view: 'detail', product: p, busyText: '', message: t.done + ': ' + p.stock_qty + ' ' + p.unit + ' ' + t.remaining,
+        opStatus: 'done', opText: t.opDone + ' · ' + where });
       await this.loadProducts();
+      await this.checkExcel(3);
       return;
     }
     if (r.uncertain) {
-      this.setData({ view: 'pending', busyText: '', pendingText: t.uncertain, message: describeError(r, t) });
+      this.setData({ view: 'pending', busyText: '', pendingText: t.uncertain, message: describeError(r, t),
+        opStatus: 'uncertain', opText: t.opUncertain + ' · ' + t.checkStatus });
+      await this.refreshConnection();
       return;
     }
     this.pendingKey = '';
-    this.setData({ view: 'detail', busyText: '', message: (r.error && r.error.kind === 'STORAGE') ? t.errStorage : describeError(r, t) });
+    const reason = (r.error && r.error.kind === 'STORAGE') ? t.errStorage : describeError(r, t);
+    this.setData({ view: 'detail', busyText: '', message: reason, opStatus: 'failed', opText: t.opFailed + ' · ' + reason });
   },
 
   async checkPending() {
@@ -169,7 +230,8 @@ export default {
     const result = await reconcilePending(this.backend);
     this.busy = false;
     if (result.state === 'applied') {
-      this.setData({ view: 'detail', product: result.product, busyText: '', message: t.recovered + ': ' + result.product.stock_qty + ' ' + result.product.unit });
+      this.setData({ view: 'detail', product: result.product, busyText: '', message: t.recovered + ': ' + result.product.stock_qty + ' ' + result.product.unit,
+        opStatus: 'done', opText: t.opDone + ' · ' + t.serverSaved });
     } else if (result.state === 'not_applied') {
       this.setData({ busyText: '', pendingText: t.notApplied });
     } else if (result.state === 'none') {
@@ -319,6 +381,7 @@ export default {
       <text class="title">{{t.inventory}}</text>
       <text class="mode">{{modeText}}</text>
     </view>
+    <button class="act small" ink:if="{{mode === 'SERVER' && connState !== 'CONNECTED' && view !== 'busy'}}" bindtap="recheck">{{t.recheck}}</button>
 
     <view class="body" ink:if="{{view === 'list'}}">
       <text class="label">{{t.products}}</text>
@@ -392,7 +455,9 @@ export default {
     </view>
 
     <text class="status" ink:if="{{busyText && view !== 'busy'}}">{{busyText}}</text>
-    <text class="status" ink:if="{{message}}">{{message}}</text>
+    <text class="status" ink:if="{{opText}}">{{opText}}</text>
+    <text class="sub" ink:if="{{excelLine}}">{{excelLine}}</text>
+    <text class="status" ink:if="{{message && !opText}}">{{message}}</text>
   </view>
 </page>
 
@@ -512,6 +577,16 @@ export default {
   color: rgba(64, 255, 94, 0.72);
   font-family: monospace;
   font-size: 11px;
+  line-height: 16px;
+}
+.small {
+  font-size: 12px;
+  line-height: 16px;
+  padding: 3px 8px;
+}
+.sub {
+  color: rgba(64, 255, 94, 0.72);
+  font-size: 12px;
   line-height: 16px;
 }
 .status {

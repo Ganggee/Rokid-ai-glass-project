@@ -1,13 +1,14 @@
 <script def>
 {
   "navigationBarTitleText": "Dual PoC",
-  "description": "Home: choose Inventory, Meal Analysis or Meal Diary. Shows whether a server is configured."
+  "description": "Home: choose Inventory, Meal Analysis or Meal Diary. Shows the real connection state (LOCAL DEMO / SERVER connected / offline / auth failed), decided by /health and an authenticated read, never by configuration alone."
 }
 </script>
 
 <script setup>
 import wx from 'wx';
-import { isServerConfigured, serverLabel } from '../../lib/api-client.js';
+import { isServerConfigured } from '../../lib/api-client.js';
+import { checkConnection, connectionText } from '../../lib/connection.js';
 import { strings } from '../../lib/i18n.js';
 
 export default {
@@ -15,13 +16,26 @@ export default {
     t: {},
     mode: 'LOCAL',
     modeText: '',
+    connState: 'CHECKING',
+    checking: false,
     navError: '',
   },
 
   onLoad() {
-    const server = isServerConfigured();
     const t = strings();
-    this.setData({ t, mode: server ? 'SERVER' : 'LOCAL', modeText: server ? t.modeServer + ' ' + serverLabel() : t.modeLocal });
+    this.setData({ t, mode: isServerConfigured() ? 'SERVER' : 'LOCAL', modeText: t.connChecking });
+  },
+
+  onShow() {
+    return this.recheck();
+  },
+
+  async recheck() {
+    if (this.data.checking) return;
+    const { t } = this.data;
+    this.setData({ checking: true, modeText: t.connChecking });
+    const c = await checkConnection();
+    this.setData({ checking: false, connState: c.state, modeText: connectionText(c, t) });
   },
 
   openInventory() {
@@ -50,7 +64,8 @@ export default {
   <view class="screen">
     <text class="title">{{t.appTitle}}</text>
     <text class="mode">{{modeText}}</text>
-    <text class="hint" ink:if="{{mode !== 'SERVER'}}">{{t.localHint}}</text>
+    <text class="hint" ink:if="{{connState === 'LOCAL'}}">{{t.localHint}}</text>
+    <button class="small" ink:if="{{connState !== 'LOCAL' && connState !== 'CONNECTED'}}" bindtap="recheck">{{t.recheck}}</button>
     <view class="menu">
       <button class="item" bindtap="openInventory">{{t.inventory}}</button>
       <button class="item" bindtap="openMeal">{{t.meal}}</button>
@@ -107,6 +122,18 @@ export default {
   color: #40ff5e;
   border: 2px solid #40ff5e;
   background-color: rgba(64, 255, 94, 0.12);
+}
+.small {
+  color: rgba(64, 255, 94, 0.72);
+  font-size: 13px;
+  line-height: 18px;
+  padding: 4px 10px;
+  border: 1px solid rgba(64, 255, 94, 0.48);
+  border-radius: 4px;
+}
+.small:focus {
+  color: #40ff5e;
+  border: 2px solid #40ff5e;
 }
 .error {
   color: #40ff5e;

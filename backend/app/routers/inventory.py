@@ -22,6 +22,22 @@ router = APIRouter(prefix="/api/v1/inventory", tags=["inventory"], dependencies=
                    responses={401: {"model": ErrorResponse}, 422: {"model": ErrorResponse}})
 
 
+@router.get("/connection-check")
+def connection_check(request: Request, settings: Settings = Depends(get_settings), conn=Depends(get_conn)):
+    """Authenticated, read-only round trip for the glasses' connection badge (Task 1 P0-A).
+    A 200 here proves: network path, TLS, bearer token and a SQLite read all work. Never writes."""
+    from ..db import utcnow
+    from ..main import APP_VERSION
+
+    products = conn.execute("SELECT COUNT(*) FROM products").fetchone()[0]
+    xs = excel_sync.status(conn, settings.inventory_xlsx_path, settings)
+    excel = {"enabled": xs.get("enabled", False), "state": xs.get("state"),
+             "reason_text": xs.get("reason_text") or excel_sync.reason_text(xs.get("state", "disabled"), {}, False),
+             "pending_export": xs.get("pending_export", False),
+             "change_seq": xs.get("change_seq"), "exported_seq": xs.get("exported_seq")}
+    return {"ok": True, "server_time": utcnow(), "version": APP_VERSION, "products": products, "excel_sync": excel}
+
+
 @router.get("/products", response_model=ProductList)
 def list_products(query: Optional[str] = Query(default=None, max_length=100), limit: int = Query(50, ge=1, le=200),
                   conn=Depends(get_conn)):

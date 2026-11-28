@@ -119,8 +119,8 @@ function freePort() {
   return new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); });
 }
 class Backend {
-  constructor(dir) { this.dir = dir; this.db = path.join(dir, 'harness.sqlite3'); this.proc = null; }
-  env() { return { ...process.env, API_TOKEN: TOKEN, DATABASE_PATH: this.db, NUTRITION_CSV: 'sample-data/nutrition_reference_public.csv,sample-data/nutrition_demo.csv', INVENTORY_XLSX_PATH: '', UPLOAD_DIR: path.join(this.dir, 'uploads'), NO_PROXY: '127.0.0.1,localhost', no_proxy: '127.0.0.1,localhost' }; }
+  constructor(dir, extraEnv = {}) { this.dir = dir; this.db = path.join(dir, 'harness.sqlite3'); this.proc = null; this.extraEnv = extraEnv; }
+  env() { return { ...process.env, API_TOKEN: TOKEN, DATABASE_PATH: this.db, NUTRITION_CSV: 'sample-data/nutrition_reference_public.csv,sample-data/nutrition_demo.csv', INVENTORY_XLSX_PATH: '', UPLOAD_DIR: path.join(this.dir, 'uploads'), NO_PROXY: '127.0.0.1,localhost', no_proxy: '127.0.0.1,localhost', ...this.extraEnv }; }
   seed() { execFileSync(PYTHON, ['scripts/seed_demo_data.py', '--reset'], { cwd: ROOT, env: this.env(), stdio: 'pipe' }); }
   async start() {
     this.port = this.port || await freePort();
@@ -346,6 +346,10 @@ if (WITH_SERVER) {
     if (fs.existsSync(path.join(AGENT, 'pages/diary/diary.ink'))) {
       const { diaryScenarios } = await import(pathToFileURL(path.join(here, 'diary-scenarios.mjs')));
       await diaryScenarios({ check, assert, tick, openPage, makeRuntime, ws, backend });
+    }
+    {
+      const { task1Scenarios } = await import(pathToFileURL(path.join(here, 'task1-scenarios.mjs')));
+      await task1Scenarios({ check, assert, tick, openPage, makeRuntime, makeImage, prepareWorkspace, Backend, TOKEN, PYTHON, ROOT, AGENT, tmp, backend, ws });
     }
   } finally {
     await backend.stop();
