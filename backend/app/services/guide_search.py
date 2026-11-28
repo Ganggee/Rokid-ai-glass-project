@@ -108,12 +108,19 @@ def other_model_in_question(question: str, product: dict) -> str | None:
     own = norm_model(product["model"])
     own_letters = re.match(r"[a-z]*", own).group(0)
     family_named = any(a in q for a in product["family_aliases"] + product["aliases"] + (product["name"].lower(),))
+    others = {norm_model(p["model"]) for p in CATALOG if p["product_id"] != product["product_id"]}
     for m in _MODEL_TOKEN.finditer(q):
         tok = m.group(1) + m.group(2) + m.group(3)
         if tok == own:
             continue
-        if (own_letters and m.group(1) == own_letters) or family_named:
+        # independent review: 'X200' while DEMO-Y200 is selected (different letters, no family name) was answered
+        device_like = len(m.group(1)) == 1 and len(m.group(2)) == 3  # X200 / M350 style; CR2032 is not
+        if tok in others or device_like or (own_letters and m.group(1) == own_letters) or family_named:
             return tok.upper()
+    own_names = set(product["aliases"]) | {product["name"].lower()}
+    for p in CATALOG:  # another catalog product named by name (not by a shared family word)
+        if p["product_id"] != product["product_id"] and any(a in q and not any(a in o for o in own_names) for a in p["aliases"]):
+            return p["model"]
     return None
 
 

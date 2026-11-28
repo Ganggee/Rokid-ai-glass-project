@@ -358,7 +358,10 @@ def test_llm_grounded_steps_used(tmp_path):
     with c:
         r = ask(c, "연결이 안 될 때 어디부터 점검해?")
     assert r["mode"] == "llm" and r["model_used"] == "llm:mock" and len(r["steps"]) == 4
-    assert r["steps"][1]["citations"][0]["page"] == 5 and r["answer"] == "블루투스와 거리부터 확인합니다."
+    assert r["steps"][1]["citations"][0]["page"] == 5
+    # RAG-01 round 2: the LLM's own framing sentence is not a manual sentence -> not shown (manual heading instead)
+    assert r["answer"] != "블루투스와 거리부터 확인합니다." and "p.5" in r["answer"]
+    assert [st["title"] for st in r["steps"]] == ["1단계", "2단계", "3단계", "4단계"]   # titles never from the LLM
 
 
 def test_llm_partial_answer_falls_back(tmp_path):

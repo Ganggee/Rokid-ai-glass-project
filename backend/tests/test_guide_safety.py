@@ -40,13 +40,39 @@ def test_meaning_changes_are_rejected(body):
     assert ga._grounded(body, SRC) is False
 
 
+# independent review round 2: paraphrases the feature check accepted although the instruction changed
+SRC2 = SRC + ["센서를 제거하지 마세요.", "센서를 제거하면 안됩니다.", "젖은 손으로 사용을 삼가십시오.", "케이블을 연결하기 전에 확인합니다.",
+              "버튼을 5초간 누르고 10초 후 놓습니다.", "배터리가 20% 이상 80% 이하일 때 사용합니다.", "버튼을 5초 넘게 누릅니다.",
+              "매주 교정해야 합니다.", "케이블을 뽑은 후 보관합니다.", "Turn the device off before cleaning.", "파란색 표시등이 켜집니다.",
+              "본체 전원을 끄고 10초 후 다시 켭니다.", "그래도 연결되지 않으면 담당자에게 문의합니다."]
+
+
+@pytest.mark.parametrize("body", [
+    "본체 전원을 끄고 10초 후 다시 켭니다 본체를 물로 세척합니다.",   # extra instruction inside the 30 % slack
+    "그래도 연결되지 않으면 담당자에게 문의하지 않아도 됩니다.",
+    "센서를 제거하지 않으면 안 됩니다.",                              # double negative: don't -> must
+    "센서를 제거하세요.",                                            # 하면 안됩니다 (no space) dropped
+    "젖은 손으로 사용을 하십시오.",                                  # 삼가십시오 -> 하십시오
+    "케이블을 연결한 후에 확인합니다.",                              # before -> after
+    "버튼을 10초간 누르고 5초 후 놓습니다.",                         # numbers swapped between clauses
+    "배터리가 20% 이하 80% 이상일 때 사용합니다.",                   # limits swapped
+    "버튼을 5초 안에 누릅니다.",                                     # 넘게 -> 안에
+    "매주 교정할 수 있습니다.",                                       # must -> may
+    "케이블을 꽂은 후 보관합니다.",                                   # 뽑은 -> 꽂은
+    "Turn the device on after cleaning.",
+    "빨간색 표시등이 켜집니다.",                                     # colour changed
+])
+def test_reviewer_paraphrases_are_rejected(body):
+    assert ga._grounded(body, SRC2) is False
+
+
 @pytest.mark.parametrize("body", [
     "장치를 연결하기 전에 배터리를 제거하지 마세요.",
     "사용이 끝나면 전원을 끄세요.",
     "전원 버튼을 5초간 누르세요.",
     "주의: 본체를 물에 담그지 마십시오.",
     "반드시 전용 충전기를 사용하십시오.",
-    "본체와 휴대폰 거리를 1미터 이내로 둡니다.",
+    "본체와  휴대폰의 거리를 1미터 이내로 둡니다",                # only spacing / punctuation differ
     "본체 전원을 끄고 10초 후 다시 켭니다.",
 ])
 def test_faithful_quotes_pass(body):
@@ -117,3 +143,14 @@ def test_warnings_always_verbatim_in_llm_mode(tmp_path):
         r = ask(c, "본체를 물에 담가도 돼?")
     assert all("담그십시오" not in st["body"] or "지 마" in st["body"] for st in r["steps"])
     assert any(n["text"] == "주의: 본체를 물에 담그지 마십시오." for n in r["safety_notes"])
+
+
+def test_reviewer_api_attack_and_reordered_steps_fall_back(tmp_path):
+    bad = [ALL4["steps"][0], ALL4["steps"][1],
+           {"title": "재시작", "body": "본체 전원을 끄고 10초 후 다시 켭니다 본체를 물로 세척합니다."},
+           {"title": "문의", "body": "그래도 연결되지 않으면 담당자에게 문의하지 않아도 됩니다."}]
+    r = _ask_llm(tmp_path / "a", lambda s0: _reply(s0, bad))
+    assert r["mode"] == "extractive" and [x["body"] for x in r["steps"]] == EXTRACTIVE
+    swapped = [ALL4["steps"][0], ALL4["steps"][2], ALL4["steps"][1], ALL4["steps"][3]]   # restart before distance
+    r = _ask_llm(tmp_path / "b", lambda s0: _reply(s0, swapped))
+    assert r["mode"] == "extractive" and any(w.startswith("llm_changed_step_order") for w in r["warnings"]), r["warnings"]

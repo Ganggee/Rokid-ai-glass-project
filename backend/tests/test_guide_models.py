@@ -4,6 +4,7 @@ from __future__ import annotations
 import pytest
 
 from backend.app.db import connect
+from backend.app.services import guide_search as gs
 from backend.app.services import manual_ingest as mi
 
 from .test_guides import _app, ask, meta
@@ -95,3 +96,18 @@ def test_unapproved_newer_and_inactive_old_versions_are_not_used(tmp_path):
         finally:
             conn.close()
         assert all("9초간" not in st["body"] for st in ask(c, "연결 방법 알려줘")["steps"])
+
+
+@pytest.mark.parametrize("pid,q,other", [
+    ("DEMO-Y200", "X200 연결 방법 알려줘", "X200"),        # independent review: different letter prefix, no family word
+    ("CARESENS-AIR", "하이카디 m350 부착 순서", "M350"),     # another catalog product named
+    ("HICARDI-M350", "DEMO X100 연결", "X100"),
+])
+def test_other_model_named_in_question_is_detected(pid, q, other):
+    assert gs.other_model_in_question(q, gs.by_id(pid)) == other
+
+
+@pytest.mark.parametrize("pid,q", [("DEMO-X100", "CR2032 배터리 교체"), ("DEMO-Y200", "Y200 연결 방법"),
+                                   ("CARESENS-AIR", "케어센스 에어 센서 부착")])
+def test_own_model_or_part_number_is_not_a_mismatch(pid, q):
+    assert gs.other_model_in_question(q, gs.by_id(pid)) is None
