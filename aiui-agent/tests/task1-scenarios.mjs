@@ -173,13 +173,89 @@ export async function task1Scenarios(ctx) {
       assert(await be.stock(SENSOR) >= 0 && (await be.api('/api/v1/inventory/transactions?limit=500')).items.every((t) => t.source !== 'diag'), 'no stock change');
     });
 
+    await check('TASK1 device check: on-device LanguageModel image probe records availability and reply', async () => {
+      const photo = ctx.makeImage('qr', path.join(dir, 'diag-qr2.png'), 'HICARDI-PATCH');
+      const rt = makeRuntime({ photo, languageModel: { availability: 'available', reply: 'YES' } });
+      const p = await openPage(ws, 'pages/diag/diag.ink', rt);
+      await p.call('checkAi');
+      assert(/카메라 점검|Camera first/.test(p.data().lines[0].text), 'asks for a photo first');
+      await p.call('checkCamera');
+      await p.call('checkAi');
+      const sent = rt.state.lmPrompts[0][0].content;
+      assert(sent[1].type === 'image_url' && /^data:image\/png;base64,/.test(sent[1].image_url.url), 'image part sent as data URL');
+      const rep = (await be.api('/api/v1/inventory/device-reports?kind=ai')).items[0];
+      assert(rep.outcome === 'ok' && rep.detail.availability === 'available' && rep.detail.image_prompt === 'YES', JSON.stringify(rep));
+      const rt2 = makeRuntime({ photo, languageModel: { availability: 'unavailable' } });
+      const p2 = await openPage(ws, 'pages/diag/diag.ink', rt2);
+      await p2.call('checkCamera');
+      await p2.call('checkAi');
+      const rep2 = (await be.api('/api/v1/inventory/device-reports?kind=ai')).items[0];
+      assert(rep2.outcome === 'partial' && rep2.detail.availability === 'unavailable' && rt2.state.lmPrompts.length === 0, 'unavailable recorded');
+    });
+
     await check('TASK1 device check without server: results shown, marked not logged', async () => {
       const p = await openPage(AGENT, 'pages/diag/diag.ink', makeRuntime({ photo: null }));
       await p.call('checkCamera');
       const lines = p.data().lines.map((l) => l.text).join(' | ');
       assert(/기록 안 됨|not logged/.test(lines) && /카메라|Camera/.test(lines), 'lines: ' + lines);
     });
+
+    await check('TASK1 recognition: no Vision configured -> unrecognized -> manual list (no stock change)', async () => {
+      const photo = ctx.makeImage('blank', path.join(dir, 'blank.png'));
+      const before = await be.stock(SENSOR);
+      const p = await openPage(ws, INV, makeRuntime({ photo }));
+      await p.call('identifyByPhoto');
+      assert(p.data().view === 'list' && /인식 실패|Not recognized/.test(p.data().message), 'fallback: ' + p.data().message);
+      assert(await be.stock(SENSOR) === before, 'unchanged');
+    });
   } finally {
     await be.stop();
+  }
+
+  // separate backend with the DEMO Vision provider (fixed reply) to exercise the third stage end to end
+  const vdir = fs.mkdtempSync(path.join(os.tmpdir(), 'task1-vision-'));
+  const reply = JSON.stringify({ candidates: [
+    { product_id: 'HICARDI-PATCH', confidence: 'medium', reason: 'white box with ECG patch drawing' },
+    { product_id: 'NOT-A-PRODUCT', confidence: 'high', reason: 'hallucinated id' },
+    { product_id: SENSOR, confidence: 'low', reason: 'round sensor' } ] });
+  const vbe = new Backend(vdir, { VISION_PROVIDER: 'mock', VISION_MOCK_JSON: reply });
+  vbe.seed();
+  await vbe.start();
+  const vws = prepareWorkspace(vbe.base, TOKEN);
+  try {
+    await check('TASK1 recognition: Vision candidates shown as AI candidates; pick -> detail -> still needs confirm; feedback logged', async () => {
+      const photo = ctx.makeImage('blank', path.join(vdir, 'blank.png'));
+      const posts = [];
+      const spy = async (url, init) => { if (String(url).endsWith('/use')) posts.push(url); return fetch(url, init); };
+      const p = await openPage(vws, INV, makeRuntime({ photo, fetch: spy }));
+      await p.call('identifyByPhoto');
+      let d = p.data();
+      assert(d.view === 'candidates' && /AI 후보|AI candidates/.test(d.candidateTitle), 'vision candidates: ' + d.view + ' ' + d.candidateTitle);
+      assert(d.candidates.map((c) => c.product_id).join(',') === 'HICARDI-PATCH,' + SENSOR, 'unknown id dropped: ' + d.candidates.map((c) => c.product_id));
+      assert(/medium/.test(d.candidates[0].label) && /ECG/.test(d.candidates[0].reason), 'confidence + reason shown');
+      await p.call('selectProduct', { id: 'HICARDI-PATCH' });
+      await tick(30);
+      d = p.data();
+      assert(d.view === 'detail' && d.product.product_id === 'HICARDI-PATCH', 'detail after pick');
+      await p.call('askUseOne');
+      assert(p.data().view === 'confirm', 'confirmation still required');
+      await p.call('cancelUse');
+      assert(posts.length === 0 && await vbe.stock('HICARDI-PATCH') === 15, 'no decrement from a candidate');
+      const stats = (await vbe.api('/api/v1/inventory/recognition-stats')).by_kind;
+      assert(stats.vision.candidates === 1 && stats.vision.user_selected === 1, 'stats: ' + JSON.stringify(stats.vision));
+    });
+
+    await check('TASK1 recognition: candidates -> "목록에서 선택" -> list, manual fallback counted', async () => {
+      const photo = ctx.makeImage('blank', path.join(vdir, 'blank2.png'));
+      const p = await openPage(vws, INV, makeRuntime({ photo }));
+      await p.call('identifyByPhoto');
+      await p.call('manualFallback');
+      await tick(30);
+      assert(p.data().view === 'list', 'back to list');
+      const stats = (await vbe.api('/api/v1/inventory/recognition-stats')).by_kind;
+      assert(stats.vision.user_manual_fallback === 1, 'fallback counted');
+    });
+  } finally {
+    await vbe.stop();
   }
 }

@@ -84,6 +84,16 @@ function makeRuntime(opts = {}) {
     AbortController, setTimeout, clearTimeout, crypto: webcrypto, console: { log() {}, error() {}, warn() {} },
   };
   if (opts.speechEnabled) globals.SpeechRecognition = SpeechRecognition;
+  // language-model mock: availability + a session whose prompt() reports whether an image part arrived
+  const lm = opts.languageModel || { availability: 'unavailable' };
+  state.lmPrompts = [];
+  globals.modules = Object.assign({}, globals.modules || {}, { 'language-model': { LanguageModel: {
+    async availability() { return lm.availability; },
+    async create() {
+      if (lm.createError) throw new Error(lm.createError);
+      return { async prompt(input) { state.lmPrompts.push(input); return lm.reply || 'YES'; }, destroy() {} };
+    },
+  } } });
   if (opts.tts) {
     globals.SpeechSynthesisUtterance = class { constructor(text) { this.text = text || ''; this.lang = 'en-US'; } };
     globals.speechSynthesis = { speak(u, mode) { state.spoken.push({ text: u.text, mode }); } };

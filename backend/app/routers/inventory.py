@@ -91,7 +91,28 @@ def resolve_code(body: ResolveCodeRequest, conn=Depends(get_conn)):
 async def resolve_image(request: Request, settings: Settings = Depends(get_settings), conn=Depends(get_conn)):
     """Product photo -> QR/barcode match, or OCR-based candidates, or `unrecognized`. Never changes stock."""
     image = await read_image_from_request(request, settings.max_upload_bytes)
-    return image_recognition.resolve_image(conn, image.raw, ocr_enabled=settings.ocr_enabled, ocr_lang=settings.ocr_lang)
+    return image_recognition.resolve_image(conn, image.raw, ocr_enabled=settings.ocr_enabled, ocr_lang=settings.ocr_lang,
+                                           settings=settings)
+
+
+@router.get("/recognition-capabilities")
+def recognition_capabilities(settings: Settings = Depends(get_settings)):
+    """Which recognition stages are usable on this server (QR -> OCR languages -> Vision provider)."""
+    return image_recognition.capabilities(settings)
+
+
+class RecognitionFeedback(BaseModel):
+    method: Literal["qr", "barcode", "ocr", "vision", "manual"]
+    outcome: Literal["selected", "rejected", "manual_fallback"]
+    product_id: Optional[str] = Field(default=None, max_length=128)
+
+
+@router.post("/recognition-feedback", status_code=201)
+def recognition_feedback(body: RecognitionFeedback, conn=Depends(get_conn)):
+    """What the wearer did with a recognition result (picked a candidate, rejected, fell back to the list).
+    Feeds recognition-stats for the PoC report. Never changes stock."""
+    inv.record_recognition(conn, body.method, "user_" + body.outcome)
+    return {"recorded": True, "kind": body.method, "outcome": "user_" + body.outcome}
 
 
 @router.get("/recognition-stats")
@@ -170,7 +191,7 @@ def excel_sync_status(settings: Settings = Depends(get_settings), conn=Depends(g
 
 # ---------------------------------------------------------------- Task 1 P0-B: device evidence log
 class DeviceReportRequest(BaseModel):
-    kind: Literal["connection", "camera", "speech", "keys", "display", "note"]
+    kind: Literal["connection", "camera", "speech", "keys", "display", "ai", "note"]
     outcome: Literal["ok", "fail", "partial"]
     client: Optional[str] = Field(default=None, max_length=60,
                                   description="self-declared, e.g. 'aiui-agent 0.2.0 rv101' or 'simulator'")

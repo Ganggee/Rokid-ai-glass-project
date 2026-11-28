@@ -20,7 +20,11 @@
 | P0-A 네트워크 이벤트(`onNetworkStatus`) — offline 즉시 표시, online 시 실제 재확인 | 완료 | d4f36cc | AIUI HARNESS PASS |
 | P0-B 기기 점검 화면(`pages/diag`) + 증거 로그 API(`device-reports`, `diagnostics/photo`), schema v3 additive | 완료 | 96b03c0 | BACKEND PASS (v2→v3 마이그레이션 포함), AIUI HARNESS PASS |
 | P0-B 실기기 체크리스트 `docs/task1-device-checklist.md`, 보안 `docs/task1-security.md` | 완료 | (이 커밋) | 문서 |
-| P1-A QR→OCR→Vision 후보 | 진행 예정 | | |
+| P1-A 코드 규칙: 정확 일치 → DEMO `RDP1` 라벨(LOT·일련번호·유효기간, LOT 불일치 표시) → GS1 감지만 | 완료 | (이 커밋) | BACKEND PASS `test_task1_recognition.py` |
+| P1-A OCR 언어: 설치 언어 확인, 없는 언어는 eng 대체 + 근거 기록, 한국어 라벨 OCR | 완료 | (이 커밋) | BACKEND PASS (kor 팩 설치 환경에서 '하이카디 패치' → HICARDI-PATCH 후보) |
+| P1-A Vision 3단계(선택): none/mock/anthropic, 카탈로그 내 ID만·최대 3개·확신도·근거, 실패 시 수동 목록 | 완료(anthropic은 NOT VERIFIED) | (이 커밋) | BACKEND PASS, AIUI HARNESS PASS (mock) |
+| P1-A 사용자 선택 기록 `recognition-feedback` (selected/rejected/manual_fallback) | 완료 | (이 커밋) | BACKEND PASS, AIUI HARNESS PASS |
+| P1-A 기기 AI(LanguageModel) 이미지 입력 점검 버튼 | 완료(실기기 NOT VERIFIED) | (이 커밋) | AIUI HARNESS PASS (mock) |
 | P1-B Excel 신뢰성 표시·서식 보존 점검 | 진행 예정 | | |
 | P1-C 실사·낮은 재고·유효기간·LOT 평가 | 진행 예정 | | |
 

@@ -35,6 +35,7 @@ export default {
     message: '',
     busyText: '',
     candidates: [],
+    candidateTitle: '',
     history: [],
     pendingText: '',
     lastHeard: '',
@@ -166,8 +167,10 @@ export default {
   selectProduct(event) {
     const id = (event && event.id) || (event && event.currentTarget && event.currentTarget.dataset && event.currentTarget.dataset.id)
       || (event && event.target && event.target.dataset && event.target.dataset.id);
-    const product = this.data.products.find((p) => p.product_id === id) || this.data.candidates.find((p) => p.product_id === id);
+    const fromCandidates = this.data.view === 'candidates' ? this.data.candidates.find((p) => p.product_id === id) : null;
+    const product = fromCandidates || this.data.products.find((p) => p.product_id === id);
     if (!product) return;
+    if (fromCandidates) this.sendFeedback(this.candidateSource || 'ocr', 'selected', id);
     this.showProduct(product);
   },
 
@@ -343,10 +346,29 @@ export default {
     if (!r.ok) { this.setData({ view: 'list', busyText: '', message: describeError(r, t) }); return; }
     if (r.data.status === 'matched') return this.showProduct(r.data.product);
     if (r.data.status === 'candidates' && r.data.candidates.length) {
-      this.setData({ view: 'candidates', busyText: '', candidates: r.data.candidates.map((c) => c.product), message: t.candidates });
+      // Candidates are never a match: the wearer picks one, then the use still needs its own confirmation.
+      const source = r.data.candidate_source || (r.data.candidates[0] && r.data.candidates[0].source) || 'ocr';
+      this.candidateSource = source;
+      const candidates = r.data.candidates.map((c) => Object.assign({}, c.product, {
+        label: c.product.product_name + (c.confidence ? ' · ' + c.confidence : ''),
+        reason: c.reason ? String(c.reason).slice(0, 60) : '',
+        source: c.source || source,
+      }));
+      this.setData({ view: 'candidates', busyText: '', candidates, candidateTitle: source === 'vision' ? t.visionCandidates : t.candidates,
+        message: source === 'vision' ? t.visionCandidates : t.candidates });
       return;
     }
     this.setData({ view: 'list', busyText: '', message: t.unrecognized });
+  },
+
+  sendFeedback(method, outcome, productId) {
+    if (this.backend.mode !== 'SERVER' || !this.backend.feedback) return;
+    this.backend.feedback(method, outcome, productId); // fire-and-forget analytics
+  },
+
+  manualFallback() {
+    if (this.data.view === 'candidates') this.sendFeedback(this.candidateSource || 'ocr', 'manual_fallback', null);
+    return this.goBack();
   },
 
   // ---------------------------------------------------------------- voice
@@ -452,11 +474,15 @@ export default {
     </view>
 
     <view class="body" ink:elif="{{view === 'candidates'}}">
+      <text class="label">{{candidateTitle}}</text>
       <scroll-view class="list" scroll-y="true">
-        <button ink:for="{{candidates}}" class="row" data-id="{{item.product_id}}" bindtap="selectProduct">{{item.product_name}}</button>
+        <view ink:for="{{candidates}}" class="cand">
+          <button class="row" data-id="{{item.product_id}}" bindtap="selectProduct">{{item.label}}</button>
+          <text class="line" ink:if="{{item.reason}}">{{item.reason}}</text>
+        </view>
       </scroll-view>
       <view class="actions">
-        <button class="act" bindtap="goBack">{{t.back}}</button>
+        <button class="act" bindtap="manualFallback">{{t.manualSelect}}</button>
       </view>
     </view>
 
@@ -597,6 +623,11 @@ export default {
   font-family: monospace;
   font-size: 11px;
   line-height: 16px;
+}
+.cand {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 .small {
   font-size: 12px;

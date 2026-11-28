@@ -189,9 +189,9 @@ def use_stock(
 
 # ------------------------------------------------------------------ code lookup
 def resolve_code(conn: sqlite3.Connection, code: str, code_type: str = "auto") -> dict[str, Any]:
-    """Exact lookup of a decoded QR/barcode string. No parsing of the content:
-    whether a QR encodes a product type, LOT or serial is unknown, so only
-    explicitly mapped values match."""
+    """Exact lookup of a decoded QR/barcode string. Real label content (product type, LOT, serial)
+    is unknown, so only explicitly mapped values match; the one exception is the PoC's own DEMO
+    ``RDP1|P=…`` label (see services/code_schemes.py). GS1 codes are detected, not parsed."""
     value = code.strip()
     types = ("qr", "barcode") if code_type == "auto" else (code_type,)
     for t in types:
@@ -209,6 +209,26 @@ def resolve_code(conn: sqlite3.Connection, code: str, code_type: str = "auto") -
     if row is not None:
         return {"status": "matched", "product": _product(row), "candidates": [],
                 "evidence": [{"method": "product_id_exact", "raw_value": value}], "message": ""}
+    # DEMO structured label (Task 1 P1-A). Real label formats stay NOT VERIFIED.
+    from .code_schemes import looks_like_gs1, parse_rdp1
+
+    demo = parse_rdp1(value)
+    if demo is not None:
+        row = conn.execute("SELECT * FROM products WHERE product_id = ?", (demo["product_id"],)).fetchone()
+        if row is not None:
+            ev = {"method": "rdp1_demo_label", "raw_value": value, **demo}
+            if demo["lot_no"] and row["lot_no"] and demo["lot_no"] != row["lot_no"]:
+                ev["lot_mismatch"] = {"label": demo["lot_no"], "db": row["lot_no"]}
+            return {"status": "matched", "product": _product(row), "candidates": [], "evidence": [ev],
+                    "message": "Matched by DEMO RDP1 label." + (" LOT differs from DB." if "lot_mismatch" in ev else "")}
+        return {"status": "unrecognized", "product": None, "candidates": [],
+                "evidence": [{"method": "rdp1_demo_label", "raw_value": value, **demo, "error": "unknown product_id"}],
+                "message": "DEMO label names a product that is not in the database."}
+    if looks_like_gs1(value):
+        return {"status": "unrecognized", "product": None, "candidates": [],
+                "evidence": [{"method": "gs1_detected_not_parsed", "raw_value": value}],
+                "message": "GS1-style code detected but not interpreted (real label format NOT VERIFIED). "
+                           "Map the full code value or select the product manually."}
     return {"status": "unrecognized", "product": None, "candidates": [],
             "evidence": [{"method": "code_lookup", "raw_value": value}],
             "message": "Code is not mapped to any product. Select the product manually or add the code to the mapping."}

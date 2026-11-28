@@ -17,7 +17,7 @@ from ..db import utcnow
 from ..errors import ApiError
 from .qr_reader import decode_codes
 
-KINDS = ("connection", "camera", "speech", "keys", "display", "note")
+KINDS = ("connection", "camera", "speech", "keys", "display", "ai", "note")
 OUTCOMES = ("ok", "fail", "partial")
 MAX_DETAIL_BYTES = 4096
 MAX_TRANSCRIPT = 100

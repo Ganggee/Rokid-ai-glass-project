@@ -28,6 +28,9 @@ def main() -> None:
     if kind == "qr":
         qr(out, sys.argv[3])
         return
+    if kind == "blank":  # no code, no text: forces the OCR/Vision stages
+        cv2.imwrite(out, np.full((480, 640, 3), 128, np.uint8))
+        return
     from backend.tests.synthetic_meal import render_meal  # noqa: WPS433
 
     before, after, _truth = render_meal(seed=7)

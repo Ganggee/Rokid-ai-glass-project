@@ -56,6 +56,15 @@ class Settings:
     inventory_xlsx_poll_seconds: float = 30.0
     inventory_xlsx_merge_policy: str = "merge_delta"
     inventory_xlsx_auto_apply: bool = True
+    # Task 1 P1-A: optional product-photo Vision candidates (never trusted as an ID; user confirms)
+    vision_provider: str = "none"          # none | mock | anthropic
+    vision_model: str = "claude-sonnet-5-5"
+    vision_api_key: str = ""
+    vision_api_url: str = "https://api.anthropic.com/v1/messages"
+    vision_timeout_seconds: float = 20.0
+    vision_mock_json: str = ""             # provider=mock only: fixed JSON reply (tests / UI demo)
+    # Task 1 P1-C
+    expiry_warning_days: int = 60
 
 
 def load_settings(env_file: Path | None = None, **overrides) -> Settings:
@@ -82,6 +91,13 @@ def load_settings(env_file: Path | None = None, **overrides) -> Settings:
         inventory_xlsx_poll_seconds=float(env.get("INVENTORY_XLSX_POLL_SECONDS", "").strip() or 30),
         inventory_xlsx_merge_policy=env.get("INVENTORY_XLSX_MERGE_POLICY", "merge_delta"),
         inventory_xlsx_auto_apply=_bool(env.get("INVENTORY_XLSX_AUTO_APPLY"), True),
+        vision_provider=env.get("VISION_PROVIDER", "none").strip().lower() or "none",
+        vision_model=env.get("VISION_MODEL", "claude-sonnet-5-5"),
+        vision_api_key=env.get("VISION_API_KEY", "") or env.get("ANTHROPIC_API_KEY", ""),
+        vision_api_url=env.get("VISION_API_URL", "https://api.anthropic.com/v1/messages"),
+        vision_timeout_seconds=float(env.get("VISION_TIMEOUT_SECONDS", "20") or 20),
+        vision_mock_json=env.get("VISION_MOCK_JSON", ""),
+        expiry_warning_days=int(env.get("EXPIRY_WARNING_DAYS", "60") or 60),
     )
     values.update(overrides)
     for key in ("database_path", "upload_dir"):
@@ -93,6 +109,8 @@ def load_settings(env_file: Path | None = None, **overrides) -> Settings:
         raise RuntimeError("INVENTORY_XLSX_POLL_SECONDS must be >= 0 (0 = explicitly off)")
     if values["inventory_xlsx_merge_policy"] not in ("merge_delta", "db_wins", "excel_wins"):
         raise RuntimeError("INVENTORY_XLSX_MERGE_POLICY must be merge_delta | db_wins | excel_wins")
+    if values["vision_provider"] not in ("none", "mock", "anthropic"):
+        raise RuntimeError("VISION_PROVIDER must be none | mock | anthropic")
     values["nutrition_csvs"] = tuple(_resolve(p) if isinstance(p, str) else p for p in values["nutrition_csvs"])
     settings = Settings(**values)
     if not settings.api_token:

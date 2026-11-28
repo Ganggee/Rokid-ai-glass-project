@@ -92,6 +92,7 @@ class ResolveResult(BaseModel):
     candidates: list[dict[str, Any]] = []
     evidence: list[dict[str, Any]] = []
     message: str = ""
+    candidate_source: Optional[str] = None  # ocr | vision when status == candidates
 
 
 class ParseCommandRequest(BaseModel):

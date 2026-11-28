@@ -102,6 +102,10 @@ export const serverInventory = {
   async resolveCode(code) { return request(base + '/resolve-code', { method: 'POST', json: { code: String(code), code_type: 'auto' } }); },
   async operationStatus(key) { return request(base + '/operations/' + encodeURIComponent(key)); },
   async parseCommand(text) { return request(base + '/parse-command', { method: 'POST', json: { text } }); },
+  // What the wearer did with a recognition result (analytics only; never changes stock).
+  async feedback(method, outcome, productId) {
+    return request(base + '/recognition-feedback', { method: 'POST', json: { method, outcome, product_id: productId || null } });
+  },
   cached() { return readJson(KEYS.cache, null); },
 };
 

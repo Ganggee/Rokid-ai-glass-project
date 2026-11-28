@@ -6,6 +6,8 @@
 </script>
 
 <script setup>
+import wx from 'wx';
+import { LanguageModel } from 'language-model';
 import { request, uploadImage } from '../../lib/api-client.js';
 import { checkConnection, connectionText } from '../../lib/connection.js';
 import { CONFIG } from '../../lib/config.js';
@@ -77,6 +79,7 @@ export default {
       this.addLine(t.diagCamera + ': ' + t.errCamera + ' (' + String(error && error.message) + ') · ' + saved);
       return;
     }
+    this.lastPhoto = photo;
     const bytes = photo.data && photo.data.byteLength ? photo.data.byteLength : 0;
     let line = t.diagCamera + ': ' + photo.mimeType + ' ' + bytes + 'B';
     if (this.data.connState === 'CONNECTED') {
@@ -118,6 +121,39 @@ export default {
     const saved = await this.report('speech', err ? 'fail' : (text ? 'ok' : 'partial'),
       { transcript: text, length: text.length, lang: CONFIG.SPEECH_LANG || '(host default)', error: err || null });
     this.addLine(t.diagSpeech + ': "' + (text || err || '-') + '" · ' + saved);
+  },
+
+  // On-device LanguageModel with an image_url part (apis/ai.md). Whether a data: URL of a captured
+  // photo is accepted is NOT documented, so this check records what the device actually does.
+  async checkAi() {
+    const { t } = this.data;
+    if (this.busy) return;
+    if (!this.lastPhoto) { this.addLine(t.diagAi + ': ' + t.diagAiNeedPhoto); return; }
+    this.busy = true;
+    this.setData({ busyText: t.diagAi + '...' });
+    const detail = { availability: null, image_prompt: null, error: null };
+    try {
+      detail.availability = await LanguageModel.availability();
+      if (detail.availability === 'available') {
+        const url = 'data:' + this.lastPhoto.mimeType + ';base64,' + wx.arrayBufferToBase64(this.lastPhoto.data);
+        const session = await LanguageModel.create({});
+        const answer = await Promise.race([
+          session.prompt([{ role: 'user', content: [
+            { type: 'text', text: 'Reply with one word: YES if you can see an image in this message, otherwise NO.' },
+            { type: 'image_url', image_url: { url } }] }]),
+          new Promise((resolve, reject) => setTimeout(() => reject(new Error('TIMEOUT')), 30000)),
+        ]);
+        detail.image_prompt = String(answer || '').slice(0, 40);
+        try { session.destroy(); } catch (e) { /* ignore */ }
+      }
+    } catch (error) {
+      detail.error = String((error && error.message) || error).slice(0, 80);
+    }
+    this.busy = false;
+    this.setData({ busyText: '' });
+    const outcome = detail.error ? 'fail' : (detail.image_prompt ? 'ok' : 'partial');
+    const saved = await this.report('ai', outcome, detail);
+    this.addLine(t.diagAi + ': ' + (detail.availability || '-') + ' / ' + (detail.image_prompt || detail.error || '-') + ' · ' + saved);
   },
 
   showDisplay() {
@@ -186,6 +222,7 @@ export default {
         <button class="act" bindtap="checkConn">{{t.diagConn}}</button>
         <button class="act" bindtap="checkCamera">{{t.diagCamera}}</button>
         <button class="act" bindtap="checkSpeech">{{t.diagSpeech}}</button>
+        <button class="act" bindtap="checkAi">{{t.diagAi}}</button>
         <button class="act" bindtap="showDisplay">{{t.diagDisplay}}</button>
         <button class="act" bindtap="saveKeys">{{t.diagKeys}}</button>
       </view>
