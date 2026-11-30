@@ -69,12 +69,14 @@ export async function task2Scenarios(ctx) {
     assert(d.resultLines[1].confirmable && /산출 불가|n\/a/.test(d.resultLines[1].line)
       && /식후 사진에서 음식을 못 찾음|no food found/.test(d.resultLines[1].line), 'undetected: ' + d.resultLines[1].line);
     assert(!d.resultLines[0].confirmable, 'kimchi measured normally');
+    assert(d.needsCheck === true, 'retake offered while a food is n/a');
     assert(/부분 합계|partial total/.test(d.resultSummary) && /삶은달걀/.test(d.resultSummary), 'partial total: ' + d.resultSummary);
     await p.call('confirmAllEaten', { index: 1 });
     await tick(50);
     d = p.data();
     assert(d.view === 'result' && /100%/.test(d.resultLines[1].line) && !d.resultLines[1].confirmable, 'confirmed: ' + d.resultLines[1].line);
     assert(/kcal/.test(d.resultLines[0].line), 'kimchi result kept: ' + d.resultLines[0].line);
+    assert(d.needsCheck === false, 'nothing left to check');
     await p.call('chooseLogMeal');
     await p.call('logMealAs', { meal: 'dinner' });
     await p.call('chooseLogMeal');

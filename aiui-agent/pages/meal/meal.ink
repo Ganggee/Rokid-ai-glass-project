@@ -35,6 +35,7 @@ export default {
     foods: [],
     foodsTitle: '',
     resultGuide: '',
+    needsCheck: false,
   },
 
   onLoad() {
@@ -389,6 +390,7 @@ export default {
     if (tot) summary += ' · ' + tot;
     const warnings = (res.warnings || []).slice(0, 3).map((w, i) => ({ id: String(i), line: '! ' + String(w).slice(0, 60) }));
     this.setData({ view: 'result', busyText: '', resultLines: lines, resultSummary: summary, resultWarnings: warnings, isDemo: Boolean(res.is_demo),
+      needsCheck: lines.some((l) => l.confirmable),
       resultGuide: misaligned ? t.retakeGuide : '' });
   },
 };
@@ -473,7 +475,7 @@ export default {
       </scroll-view>
       <text class="warn" ink:if="{{resultGuide}}">{{resultGuide}}</text>
       <view class="actions">
-        <button class="act" ink:if="{{resultGuide}}" bindtap="retakeAfter">{{t.retakeAfter}}</button>
+        <button class="act" ink:if="{{resultGuide || needsCheck}}" bindtap="retakeAfter">{{t.retakeAfter}}</button>
         <button class="act primary" bindtap="chooseLogMeal">{{t.logMeal}}</button>
         <button class="act" bindtap="analyze">{{t.analyze}}</button>
         <button class="act" bindtap="restart">{{t.newMeal}}</button>
