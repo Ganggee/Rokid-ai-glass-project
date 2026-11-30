@@ -204,7 +204,9 @@ def from_session(conn: sqlite3.Connection, session_id: str, *, meal_type: str, l
             "kcal_per_100g": ref["kcal_per_100g"] if ref else None, "carbs_g_per_100g": ref["carbs_g_per_100g"] if ref else None,
             "protein_g_per_100g": ref["protein_g_per_100g"] if ref else None, "fat_g_per_100g": ref["fat_g_per_100g"] if ref else None,
             "kcal": f.get("kcal"), "carbs_g": f.get("carbs_g"), "protein_g": f.get("protein_g"), "fat_g": f.get("fat_g"),
-            "null_reason": None if f.get("kcal") is not None else "analysis_without_grams_or_reference",
+            "null_reason": None if f.get("kcal") is not None else (
+                "after_food_mask_not_detected" if f.get("unknown_reason") == "after_food_mask_not_detected"
+                else "analysis_without_grams_or_reference"),
             "is_estimate": True,
         })
     with write_transaction(conn):

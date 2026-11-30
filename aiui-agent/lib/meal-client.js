@@ -18,7 +18,12 @@ export const mealClient = {
   // Validation + nutrition names + region links on the server. Writes no items (the wearer confirms first).
   recognizeFoods(sid, body) { return request(base + '/' + sid + '/recognize-foods', { method: 'POST', json: body, timeoutMs: 60000 }); },
   setItems(sid, items) { return request(base + '/' + sid + '/items', { method: 'POST', json: { items } }); },
-  analyze(sid, method) { return request(base + '/' + sid + '/analyze', { method: 'POST', json: { method: method || 'auto' }, timeoutMs: 60000 }); },
+  // confirmedAllEaten: positions of foods the wearer confirmed as completely eaten (used only where the after photo
+  // showed no food; an undetected after area is never counted as 100 % on its own)
+  analyze(sid, method, confirmedAllEaten) {
+    return request(base + '/' + sid + '/analyze', { method: 'POST',
+      json: { method: method || 'auto', confirmed_all_eaten: confirmedAllEaten || [] }, timeoutMs: 60000 });
+  },
   results(sid) { return request(base + '/' + sid + '/results'); },
 };
 
@@ -81,5 +86,15 @@ export function sourceTag(f, t) {
 export function whyText(f, t) {
   if (f.unknown_reason === 'liquid_food_area_not_reliable') return ' (' + t.whyLiquid + ')';
   if (f.unknown_reason === 'no_region_for_item') return ' (' + t.whyNoRegion + ')';
+  if (f.unknown_reason === 'after_food_mask_not_detected') return ' (' + t.whyNotDetected + ')';
   return '';
+}
+
+// Totals line: a partial sum is never shown as the whole meal
+export function totalsText(res, t) {
+  if (!res.totals || res.totals.kcal === null || res.totals.kcal === undefined) return '';
+  const kcal = Math.round(res.totals.kcal) + 'kcal';
+  if (res.totals_complete) return kcal;
+  const left = (res.totals_excluded_foods || []).slice(0, 3).join(', ');
+  return t.partialTotal + ' ' + kcal + (left ? ' (' + t.excludedFoods + ': ' + left + ')' : '');
 }

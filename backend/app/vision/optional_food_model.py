@@ -97,6 +97,8 @@ def measure_with_plugin(before_masks: list[dict[str, Any]], after_masks: list[di
             best_ai, food_a = inter, m["mask"] & region_mask
     inv = 1.0 / (scale * scale)
     b_px = float(food_b.sum())
-    a_px = float(food_a.sum()) if food_a is not None else 0.0
-    warnings = [] if food_a is not None else ["model_found_no_after_mask_for_this_food (counted as fully eaten area)"]
-    return RegionMeasurement(b_px * inv, a_px * inv, f"model_mask_{name}", warnings)
+    if food_a is None:
+        # no after mask is NOT "0 px left": the food may be eaten or the model may have missed it -> unknown
+        return RegionMeasurement(b_px * inv, None, f"model_mask_{name}",
+                                 ["after_food_mask_not_detected (model found no matching mask in the after photo)"])
+    return RegionMeasurement(b_px * inv, float(food_a.sum()) * inv, f"model_mask_{name}", [])

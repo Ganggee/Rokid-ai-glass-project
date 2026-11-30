@@ -296,12 +296,17 @@ def test_e2e_ai_candidates_confirm_analyze_and_diary(api):
     assert c.post(f"/api/v1/meals/{sid}/items", json={"items": items}).status_code == 200
     c.post(f"/api/v1/meals/{sid}/photos/after", files={"file": ("a.jpg", after, "image/jpeg")})
     res = c.post(f"/api/v1/meals/{sid}/analyze", json={}).json()
+    # the egg is completely gone in the synthetic after photo: never 100 % on its own
+    assert res["foods"][1]["unknown_reason"] == "after_food_mask_not_detected"
+    assert res["foods"][1]["needs_user_confirmation"] == "all_eaten"
+    res = c.post(f"/api/v1/meals/{sid}/analyze", json={"confirmed_all_eaten": [1]}).json()   # the wearer confirms
     k, e = res["foods"]
     assert k["food_name"] == "배추김치" and k["recognition_source"] == "on_device_vlm" and k["ai_label"] == "배추김치"
     assert k["region_source"] == "opencv_detected_via_vlm_bbox" and k["before_area"] > 0
     assert abs(k["estimated_consumed_ratio"] - truth["김치"]["eaten_ratio"]) < 0.12
     assert k["kcal"] is not None and k["unknown_reason"] is None and k["is_demo"] is False
     assert e["ai_label"] == "계란후라이" and e["estimated_consumed_grams"] is None
+    assert e["estimated_consumed_ratio"] == 1.0 and e["all_eaten_confirmed"] is True
     assert e["unknown_reason"] == "initial_serving_grams_unknown" and e["kcal"] is None  # no grams invented
     first = c.post(f"/api/v1/meal-logs/from-session/{sid}", json={"meal_type": "lunch", "confirmed": True})
     again = c.post(f"/api/v1/meal-logs/from-session/{sid}", json={"meal_type": "lunch", "confirmed": True})

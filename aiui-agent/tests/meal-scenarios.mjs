@@ -33,8 +33,17 @@ export async function mealScenarios({ check, assert, tick, openPage, makeRuntime
     rt.state.photo = after;
     await p.call('captureAfter');
     await tick(50);
-    const r = p.data();
+    let r = p.data();
     assert(r.view === 'result', 'result view, got ' + r.view + ' msg=' + r.message);
+    // a labelled food that is completely gone in the after photo is n/a until the wearer confirms "all eaten"
+    for (let i = 0; i < r.resultLines.length; i++) {
+      if (!r.resultLines[i].confirmable) continue;
+      assert(/산출 불가|n\/a/.test(r.resultLines[i].line), 'undetected food not given a number: ' + r.resultLines[i].line);
+      await p.call('confirmAllEaten', { index: i });
+      await tick(50);
+      r = p.data();
+      assert(/100%/.test(r.resultLines[i].line), 'confirmed -> 100%: ' + r.resultLines[i].line);
+    }
     assert(r.resultLines.length === 2, 'two labelled foods, got ' + JSON.stringify(r.resultLines));
     assert(/%/.test(r.resultLines[0].line) && /g/.test(r.resultLines[0].line), 'ratio and grams on line 1: ' + r.resultLines[0].line);
     assert(/g 미입력|no grams/.test(r.resultLines[1].line), 'no grams on line 2 -> not computable: ' + r.resultLines[1].line);
