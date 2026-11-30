@@ -5,7 +5,8 @@
     "pages/meal/meal",
     "pages/diary/diary",
     "pages/diag/diag",
-    "pages/worklog/worklog"
+    "pages/worklog/worklog",
+    "pages/guide/guide"
   ],
   "window": {
     "navigationBarTitleText": "Rokid Dual PoC"

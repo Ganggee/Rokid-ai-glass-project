@@ -5,7 +5,7 @@ Schema changes are additive: each statement is idempotent so `init_db` can run
 on every start without losing data.
 """
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 7
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_meta (
@@ -334,6 +334,73 @@ CREATE TABLE IF NOT EXISTS worklog_revisions (
     after_json  TEXT,
     note        TEXT
 );
+
+-- Task 3 (v6): medical-device user-guide RAG. Only registered manuals are answer sources.
+CREATE TABLE IF NOT EXISTS manual_documents (
+    id              TEXT PRIMARY KEY,
+    product_id      TEXT NOT NULL,
+    model           TEXT NOT NULL,
+    manual_title    TEXT NOT NULL,
+    manual_version  TEXT NOT NULL,
+    revision_date   TEXT,
+    language        TEXT,
+    source_kind     TEXT NOT NULL,        -- pdf | text | demo_fixture
+    source_filename TEXT NOT NULL,        -- file name only (no private path)
+    sha256          TEXT NOT NULL UNIQUE, -- same file twice -> one document
+    approval_status TEXT NOT NULL CHECK (approval_status IN ('approved', 'pending', 'rejected', 'demo')),
+    is_demo         INTEGER NOT NULL DEFAULT 0,
+    active          INTEGER NOT NULL DEFAULT 0, -- one active version per (product, model, title)
+    superseded_by   TEXT,
+    status          TEXT NOT NULL,        -- indexed | ocr_required | no_text | failed
+    text_source     TEXT,                 -- text | ocr
+    page_count      INTEGER NOT NULL DEFAULT 0,
+    text_page_count INTEGER NOT NULL DEFAULT 0,
+    missing_pages   TEXT,                 -- JSON list of pages without text
+    chunk_count     INTEGER NOT NULL DEFAULT 0,
+    created_at      TEXT NOT NULL,
+    indexed_at      TEXT,
+    deactivated_at  TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_manual_documents_product ON manual_documents(product_id, model, active);
+
+CREATE TABLE IF NOT EXISTS manual_chunks (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    document_id       TEXT NOT NULL REFERENCES manual_documents(id) ON DELETE CASCADE,
+    chunk_index       INTEGER NOT NULL,
+    page_start        INTEGER NOT NULL,
+    page_end          INTEGER NOT NULL,
+    section           TEXT,
+    content           TEXT NOT NULL,
+    quarantined       INTEGER NOT NULL DEFAULT 0, -- instruction-like text: never used for answers
+    quarantine_reason TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_manual_chunks_doc ON manual_chunks(document_id, chunk_index);
+
+CREATE TABLE IF NOT EXISTS manual_ingest_events (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    at              TEXT NOT NULL,
+    document_id     TEXT,
+    source_filename TEXT,
+    sha256          TEXT,
+    event           TEXT NOT NULL,
+    detail_json     TEXT
+);
+
+-- answer trace: no question text (it may contain patient details), only its hash and the sources used
+CREATE TABLE IF NOT EXISTS guide_queries (
+    request_id      TEXT PRIMARY KEY,
+    at              TEXT NOT NULL,
+    product_id      TEXT,
+    model           TEXT,
+    question_sha256 TEXT NOT NULL,
+    question_len    INTEGER NOT NULL,
+    answerable      INTEGER NOT NULL,
+    reason          TEXT,
+    mode            TEXT NOT NULL,
+    model_used      TEXT,
+    citations_json  TEXT,
+    latency_ms      INTEGER
+);
 """
 
 
@@ -368,6 +435,10 @@ MIGRATION_COLUMNS = {
         ("low_stock_threshold", "INTEGER"),
     ],
     # Task 2 (v4): where a confirmed food label came from and what the model originally proposed
+    # pre-merge review RAG-03 (v7): per-page extraction warnings (table / multi-column / image-based / little text)
+    "manual_documents": [
+        ("layout_flags", "TEXT"),
+    ],
     "meal_items": [
         ("recognition_source", "TEXT"),  # on_device_vlm | external_vlm | manual | demo
         ("ai_label", "TEXT"),

@@ -143,3 +143,19 @@ g 규칙(영양값은 항상 기준표 값이므로 kcal은 항상 `is_estimate=
 | GET | `/api/v1/worklogs/export?format=csv|xlsx|zip|pdf&date_from=&date_to=&product=&work_type=&include_photos=` | 확정 기록만. CSV UTF-8 BOM, `= + - @ TAB CR`로 시작하는 칸은 `'` 접두(수식 주입 방지). ZIP = CSV + XLSX + photos/. PDF는 reportlab 있을 때(없으면 501 `PDF_UNAVAILABLE`) |
 | POST | `/api/v1/worklogs/purge?dry_run=true` | 보관 정책 적용(만료 초안, 오래된 사진 파일, 삭제 보관기간 지난 기록) |
 | GET | `/admin/worklogs` | PC 관리자 화면(HTML만, 데이터 없음) |
+
+
+## Device user guide RAG (Task 3)
+모두 Bearer 토큰 필요. 질문 원문은 저장하지 않음(`guide_queries`에 해시·결과·request_id만).
+
+| Method | Path | 설명 |
+|---|---|---|
+| GET | `/api/v1/guides/health` | 검색 가능 문서 수, 실제(비 DEMO) 승인 문서 수, 청크·격리 청크 수, 검색 방식(keyword-bm25), LLM 상태, OCR 여부 |
+| GET | `/api/v1/guides/products` | 제품 목록 + `has_approved_manual`, `is_demo`, 활성 문서 |
+| GET | `/api/v1/guides/manuals?product_id=&include_inactive=` | 문서·버전·승인·활성·페이지·누락 페이지(파일 경로 없음) |
+| POST | `/api/v1/guides/search` | `{question, product_id, model?, manual_version?, limit≤20}` → 관련 청크 + `citations[{document_id, title, version, page, section, excerpt}]` |
+| POST | `/api/v1/guides/ask` | `{question, product_id?, model?, manual_version?, use_llm=true}` → `{request_id, answerable, reason, answer, steps[{order, title, body, citations[]}], safety_notes[{text, citation}], citations[], other_sources[], model_used: extractive|llm:<provider>, is_demo, verified_manual, product, product_candidates[], disclaimer}`. `reason`: `ok | product_required | model_ambiguous | product_mismatch | unknown_product | no_approved_manual | not_in_manual | out_of_scope_medical | unsafe_request` |
+| GET | `/api/v1/guides/manuals/{document_id}/pages/{page}` | 인용된 페이지의 색인 텍스트(격리 청크 표시) |
+| GET | `/api/v1/guides/compare?from_id=&to_id=` | 같은 제품·모델 두 버전의 절별 줄 차이(다른 제품이면 422) |
+
+등록·승인: `python scripts/import_manuals.py --demo | --manifest <csv> [--ocr] | --list | --approve <id> | --reject <id> | --deactivate <id>` (양식 `docs/task3-manual-input-template.csv`).

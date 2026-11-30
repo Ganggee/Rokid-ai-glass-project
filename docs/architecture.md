@@ -28,6 +28,14 @@
 6. 영역별 측정: 수동(Baseline 0: 두 사진의 사용자 영역 면적, 카메라 배율 보정) 또는 자동(Baseline 1: 같은 영역에서 접시색 대비 색거리+텍스처 마스크, 식전에서 학습한 임계값을 식후에 동일 적용, 노출 보정)
 7. 정책: 비율은 추정치, g는 초기 제공량이 있을 때만, 영양소는 g + 100g당 값이 있을 때만. 그렇지 않으면 `null` + `assumptions`/`warnings`.
 
+## Task 3 — 의료기기 사용가이드 RAG
+등록·승인된 매뉴얼만 근거로 답한다(`docs/task3-rag-architecture.md`). 질문 → 범위·제품 확인 → 그 제품의 활성 승인 문서만 BM25 검색 →
+문서 1개의 절에서 원문 단계 + 페이지 인용 → 경고 원문 → HUD 1단계 1화면. 실제 제품 매뉴얼이 없으므로 세 제품은 "승인된 문서 없음",
+검증은 DEMO 가상 장치 문서로만. LLM은 선택(기본 끔), 외부 전송은 사내 승인 플래그 필요.
+
+## Task 4 — 현장 음성·사진 업무일지
+초안 → 사진·전사 → 규칙 정리 미리보기 → 사람 확인 → 확정 1건(멱등). 상세: `docs/task4-worklog-architecture.md`.
+
 ## 모듈
 | 경로 | 역할 |
 |---|---|
@@ -38,7 +46,9 @@
 | `backend/app/vision/optional_food_model.py` | SAM2/FoodSAM 플러그인 인터페이스(폴백) |
 | `backend/app/services/meal_comparison.py` | 세션/사진/아이템/분석/결과 정책 |
 | `aiui-agent/lib/*.js` | API 클라이언트, 재고 백엔드(SERVER/LOCAL), 카메라/바코드/음성, i18n |
-| `aiui-agent/pages/*` | Home, Inventory, Meal (단일 `.ink`) |
+| `backend/app/services/manual_ingest.py`, `guide_search.py`, `guide_answer.py`, `guide_tools.py` | Task 3: 매뉴얼 등록·버전, BM25 검색, 근거 답변, 페이지 보기·버전 비교 |
+| `backend/app/services/worklog_*.py` | Task 4: 업무일지 초안·확정·규칙/AI 정리·내보내기 |
+| `aiui-agent/pages/*` | Home, Inventory, Meal, Diary, Diag, Guide(Task 3), Worklog(Task 4) (단일 `.ink`) |
 
 ## 보안·개인정보
 - 모든 `/api/v1` 요청에 `Authorization: Bearer <API_TOKEN>`. `/health`, `/admin/meals`(빈 HTML)만 공개.

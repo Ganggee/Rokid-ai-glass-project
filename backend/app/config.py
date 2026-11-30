@@ -90,6 +90,16 @@ class Settings:
     worklog_rules_mark_done: bool = False   # false: only the person marks an action done (pre-merge review)
     worklog_vision_provider: str = "none"   # none | mock | food_vision (WORKLOG-01, explicit request only)
     worklog_vision_mock_json: str = ""
+    # Task 3: medical-device user guide RAG
+    manuals_dir: Path = Path("private/manuals")   # git-ignored; real manuals live only here
+    guide_llm_provider: str = "none"             # none (extractive) | mock | anthropic | openai_compatible
+    guide_llm_model: str = "claude-sonnet-5-5"
+    guide_llm_api_key: str = ""
+    guide_llm_api_url: str = ""
+    guide_llm_timeout_seconds: float = 20.0
+    guide_llm_mock_json: str = ""
+    guide_llm_external_allowed: bool = False     # manual text leaves the server only after company approval
+    guide_ocr: bool = False                      # OCR scanned PDFs at import (tesseract); off = 'ocr_required'
 
 
 def load_settings(env_file: Path | None = None, **overrides) -> Settings:
@@ -146,6 +156,15 @@ def load_settings(env_file: Path | None = None, **overrides) -> Settings:
         worklog_rules_mark_done=env.get("WORKLOG_RULES_MARK_DONE", "false").strip().lower() in ("1", "true", "yes", "on"),
         worklog_vision_provider=env.get("WORKLOG_VISION_PROVIDER", "none").strip().lower() or "none",
         worklog_vision_mock_json=env.get("WORKLOG_VISION_MOCK_JSON", ""),
+        manuals_dir=_resolve(env.get("MANUALS_DIR", "private/manuals")),
+        guide_llm_provider=env.get("GUIDE_LLM_PROVIDER", "none").strip().lower() or "none",
+        guide_llm_model=env.get("GUIDE_LLM_MODEL", "claude-sonnet-5-5"),
+        guide_llm_api_key=env.get("GUIDE_LLM_API_KEY", ""),
+        guide_llm_api_url=env.get("GUIDE_LLM_API_URL", ""),
+        guide_llm_timeout_seconds=float(env.get("GUIDE_LLM_TIMEOUT_SECONDS", "20") or 20),
+        guide_llm_mock_json=env.get("GUIDE_LLM_MOCK_JSON", ""),
+        guide_llm_external_allowed=env.get("GUIDE_LLM_EXTERNAL_ALLOWED", "false").strip().lower() in ("1", "true", "yes"),
+        guide_ocr=env.get("GUIDE_OCR", "false").strip().lower() in ("1", "true", "yes"),
     )
     values.update(overrides)
     for key in ("database_path", "upload_dir"):
@@ -169,6 +188,10 @@ def load_settings(env_file: Path | None = None, **overrides) -> Settings:
         raise RuntimeError("WORKLOG_LLM_API_URL is required for WORKLOG_LLM_PROVIDER=openai_compatible")
     if values["worklog_vision_provider"] not in ("none", "mock", "food_vision"):
         raise RuntimeError("WORKLOG_VISION_PROVIDER must be none | mock | food_vision")
+    if values["guide_llm_provider"] not in ("none", "mock", "anthropic", "openai_compatible"):
+        raise RuntimeError("GUIDE_LLM_PROVIDER must be none | mock | anthropic | openai_compatible")
+    if values["guide_llm_provider"] == "openai_compatible" and not values["guide_llm_api_url"]:
+        raise RuntimeError("GUIDE_LLM_API_URL is required for GUIDE_LLM_PROVIDER=openai_compatible")
     if not 1 <= int(values["worklog_max_photos"]) <= 10:
         raise RuntimeError("WORKLOG_MAX_PHOTOS must be 1..10")
     if not 256 <= int(values["food_vision_image_max_side"]) <= 2048:

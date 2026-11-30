@@ -363,6 +363,10 @@ if (WITH_SERVER) {
       await diaryScenarios({ check, assert, tick, openPage, makeRuntime, ws, backend });
     }
     {
+      const { task3Scenarios } = await import(pathToFileURL(path.join(here, 'task3-scenarios.mjs')));
+      await task3Scenarios({ check, assert, tick, openPage, makeRuntime, prepareWorkspace, Backend, TOKEN, ROOT, PYTHON });
+    }
+    {
       const { task4Scenarios } = await import(pathToFileURL(path.join(here, 'task4-scenarios.mjs')));
       await task4Scenarios({ check, assert, tick, openPage, makeRuntime, makeImage, prepareWorkspace, Backend, TOKEN, tmp });
     }
