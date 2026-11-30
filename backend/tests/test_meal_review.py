@@ -334,3 +334,49 @@ def test_diary_from_session_keeps_the_undetected_food_without_numbers(api):  # n
     egg = log["items"][1]
     assert egg["grams"] is None and egg["kcal"] is None and egg["quantity"] is None
     assert egg["null_reason"] == "after_food_mask_not_detected"
+
+
+def test_relogging_after_confirmation_updates_the_one_diary_log(api):  # noqa: F811
+    """Independent review: analyze -> log -> confirm 'all eaten' -> log created a second log (kcal counted twice)."""
+    c = api()
+    sid, _ = _meal(c, lambda t: [
+        {"label": "배추김치", "before_region": t["김치"]["bbox"], "initial_serving_grams": 50, "serving_source": "user"},
+        {"label": "배추김치", "before_region": t["계란"]["bbox"], "initial_serving_grams": 50, "serving_source": "user"}])
+    c.post(f"/api/v1/meals/{sid}/analyze", json={})
+    first = c.post(f"/api/v1/meal-logs/from-session/{sid}", json={"meal_type": "lunch", "confirmed": True}).json()
+    c.post(f"/api/v1/meals/{sid}/analyze", json={"confirmed_all_eaten": [1]})
+    second = c.post(f"/api/v1/meal-logs/from-session/{sid}", json={"meal_type": "lunch", "confirmed": True}).json()
+    assert second["log"]["id"] == first["log"]["id"] and second.get("updated") is True
+    logs = [x for x in c.get("/api/v1/meal-logs").json()["items"] if x["meal_session_id"] == sid]
+    assert len(logs) == 1
+    egg = second["log"]["items"][1]
+    assert egg["quantity"] == 1.0 and egg["grams"] == 50.0 and egg["kcal"] is not None   # the confirmed value
+
+
+class OnePixelAfterSam(FakeSam):
+    """Before: the kimchi; after: a single pixel (a near-miss mask)."""
+    name = "onepixelsam"
+    seen = 0
+
+    def masks(self, image_bgr):
+        OnePixelAfterSam.seen += 1
+        m = super().masks(image_bgr)
+        if OnePixelAfterSam.seen % 2 == 0:
+            import numpy as np
+
+            one = np.zeros_like(m[0]["mask"])
+            ys, xs = np.nonzero(m[0]["mask"])
+            if len(ys):
+                one[ys[0], xs[0]] = True
+            m = [{"mask": one, "label": None, "score": 0.5}]
+        return m
+
+
+def test_tiny_plugin_after_mask_also_gets_the_opencv_recheck(api, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(ofm, "get_plugin", lambda name: OnePixelAfterSam() if name == "onepixelsam" else None)
+    OnePixelAfterSam.seen = 0
+    c = api(food_model_plugin="onepixelsam")
+    sid, truth = _meal(c, lambda t: [{"label": "배추김치", "before_region": t["김치"]["bbox"]}])
+    f = c.post(f"/api/v1/meals/{sid}/analyze", json={"method": "model"}).json()["foods"][0]
+    assert f["estimated_consumed_ratio"] is not None and abs(f["estimated_consumed_ratio"] - truth["김치"]["eaten_ratio"]) < 0.15
+    assert f["needs_user_confirmation"] is None
