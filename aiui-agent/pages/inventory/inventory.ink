@@ -1,12 +1,15 @@
 <script def>
 {
   "navigationBarTitleText": "Inventory",
-  "description": "Find a product (list, QR/barcode photo, product photo, voice), show its stock and record use after an explicit confirmation. Stock persists on the server (SERVER mode) or in device storage (LOCAL DEMO mode)."
+  "description": "Find a product (list, QR/barcode photo, product photo, voice), show its stock and record use after an explicit confirmation. Stock persists on the server (SERVER mode) or in device storage (LOCAL DEMO mode). The header shows the real connection state; use is blocked while the server is not reachable, and each operation ends as done, failed (no change) or uncertain (check status)."
 }
 </script>
 
 <script setup>
-import { describeError, isServerConfigured, serverLabel, uploadImage } from '../../lib/api-client.js';
+import wx from 'wx';
+import { describeError, uploadImage } from '../../lib/api-client.js';
+import { checkConnection, connectionText, excelText } from '../../lib/connection.js';
+import { diffText, parseCount, statusLine } from '../../lib/count.js';
 import { parseCommand } from '../../lib/command-parser.js';
 import { capturePhoto, detectCodesOnDevice, recognizeOnce, speechAvailable } from '../../lib/device.js';
 import { CONFIG } from '../../lib/config.js';
@@ -26,16 +29,25 @@ export default {
     t: {},
     mode: 'LOCAL',
     modeText: '',
-    view: 'list', // list | detail | confirm | busy | pending | candidates | history
+    view: 'list', // list | detail | confirm | busy | pending | candidates | history | count | countConfirm | countPending
     products: [],
     product: null,
     quantity: 1,
     message: '',
     busyText: '',
     candidates: [],
+    candidateTitle: '',
     history: [],
     pendingText: '',
     lastHeard: '',
+    connState: 'CHECKING',
+    opStatus: '', // '' | done | failed | uncertain
+    opText: '',
+    excelLine: '',
+    statusLine: '',
+    countQty: 0,
+    countExpected: 0,
+    countDiff: '0',
   },
 
   onLoad() {
@@ -43,8 +55,7 @@ export default {
     this.backend = inventoryBackend();
     this.busy = false;
     this.pendingKey = '';
-    const server = isServerConfigured();
-    this.setData({ t, mode: this.backend.mode, modeText: server ? t.modeServer + ' ' + serverLabel() : t.modeLocal });
+    this.setData({ t, mode: this.backend.mode, modeText: t.connChecking });
   },
 
   onShow() {
@@ -52,8 +63,72 @@ export default {
   },
 
   async boot() {
+    const c = await this.refreshConnection();
+    if (this.backend.mode === 'SERVER' && c.state !== 'CONNECTED') {
+      // never reconcile or write while the server is unreachable; show the journal as uncertain
+      if (loadPending()) this.setData({ view: 'pending', pendingText: this.data.t.uncertain });
+      await this.loadProducts();
+      return;
+    }
     await this.recoverPending();
     await this.loadProducts();
+  },
+
+  // ---------------------------------------------------------------- connection badge
+  async refreshConnection() {
+    const { t } = this.data;
+    const c = await checkConnection();
+    this.conn = c;
+    this.setData({ connState: c.state, modeText: connectionText(c, t) });
+    return c;
+  },
+
+  async recheck() {
+    if (this.busy) return;
+    this.busy = true;
+    const c = await this.refreshConnection();
+    this.busy = false;
+    if (this.backend.mode === 'SERVER' && c.state === 'CONNECTED') {
+      this.setData({ message: '' });
+      await this.recoverPending(); // automatic recovery of an uncertain operation once the server is back
+    }
+    await this.loadProducts();
+  },
+
+  // Documented Page lifecycle (events.md "Network Status"). 'online' does not prove the server is
+  // reachable, so it only triggers a real re-check; 'offline' flips the badge at once (no request).
+  onNetworkStatus(event) {
+    if (this.backend.mode !== 'SERVER' || !event) return;
+    if (event.online === false || event.status === 'offline') {
+      const c = { state: 'OFFLINE', reason: 'NETWORK_OFFLINE', checkedAt: new Date().toISOString(), host: (this.conn && this.conn.host) || '', latencyMs: null };
+      this.conn = c;
+      this.setData({ connState: 'OFFLINE', modeText: connectionText(c, this.data.t) });
+      return;
+    }
+    return this.recheck();
+  },
+
+  openDiag() {
+    wx.navigateTo({ url: '/pages/diag/diag', fail: (res) => this.setData({ message: (res && res.errMsg) || 'navigate failed' }) });
+  },
+
+  serverUnavailable() {
+    return this.backend.mode === 'SERVER' && this.data.connState !== 'CONNECTED';
+  },
+
+  // Excel mirror status after a successful change (server-side export runs asynchronously).
+  async checkExcel(attempts) {
+    const { t } = this.data;
+    if (this.backend.mode !== 'SERVER') { this.setData({ excelLine: '' }); return; }
+    this.setData({ excelLine: t.excelChecking });
+    for (let i = 0; i < (attempts || 3); i++) {
+      const c = await checkConnection();
+      if (c.state !== 'CONNECTED') { this.setData({ excelLine: t.excelAttention + ': ' + connectionText(c, t) }); return; }
+      const line = excelText(c.excel, t);
+      this.setData({ excelLine: line });
+      if (!c.excel || !c.excel.enabled || !c.excel.pending_export) return;
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+    }
   },
 
   // ---------------------------------------------------------------- data loading
@@ -97,15 +172,27 @@ export default {
   selectProduct(event) {
     const id = (event && event.id) || (event && event.currentTarget && event.currentTarget.dataset && event.currentTarget.dataset.id)
       || (event && event.target && event.target.dataset && event.target.dataset.id);
-    const product = this.data.products.find((p) => p.product_id === id) || this.data.candidates.find((p) => p.product_id === id);
+    const fromCandidates = this.data.view === 'candidates' ? this.data.candidates.find((p) => p.product_id === id) : null;
+    const product = fromCandidates || this.data.products.find((p) => p.product_id === id);
     if (!product) return;
+    if (fromCandidates) this.sendFeedback(this.candidateSource || 'ocr', 'selected', id);
     this.showProduct(product);
   },
 
   async showProduct(product) {
-    this.setData({ view: 'detail', product, message: '', candidates: [] });
+    this.setData({ view: 'detail', product, message: '', candidates: [], statusLine: '' });
     const r = await this.backend.get(product.product_id);
     if (r.ok) this.setData({ product: r.data });
+    await this.loadStatusLine(product.product_id);
+  },
+
+  // low stock / expiry line (SERVER only; LOCAL DEMO has no thresholds)
+  async loadStatusLine(productId) {
+    if (this.backend.mode !== 'SERVER' || !this.backend.productStatus) return;
+    const st = await this.backend.productStatus(productId);
+    if (st.ok && this.data.product && this.data.product.product_id === productId) {
+      this.setData({ statusLine: statusLine(st.data, this.data.t) });
+    }
   },
 
   goBack() {
@@ -117,16 +204,24 @@ export default {
   onKeyUp(event) {
     if (event && event.code === 'Backspace' && this.data.view !== 'list') {
       if (event.preventDefault) event.preventDefault();
-      if (this.data.view === 'confirm') this.cancelUse(); else this.goBack();
+      const v = this.data.view;
+      if (v === 'confirm') this.cancelUse();
+      else if (v === 'countConfirm') this.cancelCountApply();
+      else if (v === 'count') this.cancelCount();
+      else if (v !== 'countPending') this.goBack();
     }
   },
 
   // ---------------------------------------------------------------- use flow
   askUse(quantity) {
     if (!this.data.product || this.busy) return;
+    if (this.serverUnavailable()) {
+      this.setData({ opStatus: 'failed', opText: this.data.t.offlineBlocked, message: this.data.t.offlineBlocked });
+      return;
+    }
     const q = typeof quantity === 'number' && quantity > 0 ? quantity : 1;
     this.pendingKey = newIdempotencyKey('use'); // one key per confirmation screen: double taps reuse it
-    this.setData({ view: 'confirm', quantity: q, message: '' });
+    this.setData({ view: 'confirm', quantity: q, message: '', opStatus: '', opText: '', excelLine: '' });
   },
 
   askUseOne() {
@@ -149,16 +244,22 @@ export default {
     if (r.ok) {
       const p = r.data.product;
       this.pendingKey = '';
-      this.setData({ view: 'detail', product: p, busyText: '', message: t.done + ': ' + p.stock_qty + ' ' + p.unit + ' ' + t.remaining });
+      const where = this.backend.mode === 'SERVER' ? t.serverSaved : t.connLocal;
+      this.setData({ view: 'detail', product: p, busyText: '', message: t.done + ': ' + p.stock_qty + ' ' + p.unit + ' ' + t.remaining,
+        opStatus: 'done', opText: t.opDone + ' · ' + where });
       await this.loadProducts();
+      await this.checkExcel(3);
       return;
     }
     if (r.uncertain) {
-      this.setData({ view: 'pending', busyText: '', pendingText: t.uncertain, message: describeError(r, t) });
+      this.setData({ view: 'pending', busyText: '', pendingText: t.uncertain, message: describeError(r, t),
+        opStatus: 'uncertain', opText: t.opUncertain + ' · ' + t.checkStatus });
+      await this.refreshConnection();
       return;
     }
     this.pendingKey = '';
-    this.setData({ view: 'detail', busyText: '', message: (r.error && r.error.kind === 'STORAGE') ? t.errStorage : describeError(r, t) });
+    const reason = (r.error && r.error.kind === 'STORAGE') ? t.errStorage : describeError(r, t);
+    this.setData({ view: 'detail', busyText: '', message: reason, opStatus: 'failed', opText: t.opFailed + ' · ' + reason });
   },
 
   async checkPending() {
@@ -169,7 +270,8 @@ export default {
     const result = await reconcilePending(this.backend);
     this.busy = false;
     if (result.state === 'applied') {
-      this.setData({ view: 'detail', product: result.product, busyText: '', message: t.recovered + ': ' + result.product.stock_qty + ' ' + result.product.unit });
+      this.setData({ view: 'detail', product: result.product, busyText: '', message: t.recovered + ': ' + result.product.stock_qty + ' ' + result.product.unit,
+        opStatus: 'done', opText: t.opDone + ' · ' + t.serverSaved });
     } else if (result.state === 'not_applied') {
       this.setData({ busyText: '', pendingText: t.notApplied });
     } else if (result.state === 'none') {
@@ -191,6 +293,141 @@ export default {
     clearPending();
     this.pendingKey = '';
     return this.goBack();
+  },
+
+  // ---------------------------------------------------------------- stock count (Task 1 P1-C)
+  // counted -> difference -> explicit confirm -> ONE adjust transaction on the server.
+  // expected = stock shown when counting started; if it changed meanwhile the server refuses (409)
+  // and the HUD shows the new difference instead of overwriting a use it did not see.
+  startCount() {
+    const { t, product } = this.data;
+    if (!product || this.busy) return;
+    if (this.backend.mode !== 'SERVER' || !this.backend.stockCount) { this.setData({ message: t.countNeedServer }); return; }
+    if (this.serverUnavailable()) { this.setData({ opStatus: 'failed', opText: t.offlineBlocked, message: t.offlineBlocked }); return; }
+    this.countKey = '';
+    this.setData({ view: 'count', countQty: product.stock_qty, countExpected: product.stock_qty, countDiff: '0',
+      message: '', opStatus: '', opText: '', excelLine: '' });
+  },
+
+  setCount(n) {
+    const q = Math.max(0, Math.min(1000000, n));
+    this.setData({ countQty: q, countDiff: diffText(q, this.data.countExpected) });
+  },
+  countPlus1() { this.setCount(this.data.countQty + 1); },
+  countMinus1() { this.setCount(this.data.countQty - 1); },
+  countPlus10() { this.setCount(this.data.countQty + 10); },
+  countMinus10() { this.setCount(this.data.countQty - 10); },
+
+  cancelCount() {
+    if (this.busy) return;
+    this.countKey = '';
+    this.setData({ view: 'detail', message: this.data.t.cancelled });
+  },
+
+  askCountApply() {
+    const { t, countQty, countExpected } = this.data;
+    if (this.busy) return;
+    if (countQty === countExpected) { this.setData({ view: 'detail', message: t.countNoChange }); return; }
+    if (this.serverUnavailable()) { this.setData({ opStatus: 'failed', opText: t.offlineBlocked, message: t.offlineBlocked }); return; }
+    this.countKey = newIdempotencyKey('cnt'); // one key per confirmation screen: double taps reuse it
+    this.setData({ view: 'countConfirm', message: '' });
+  },
+
+  cancelCountApply() {
+    if (this.busy) return;
+    this.countKey = '';
+    this.setData({ view: 'count', message: this.data.t.cancelled });
+  },
+
+  async confirmCount() {
+    const { t, product, countQty, countExpected } = this.data;
+    if (this.busy || !product || this.data.view !== 'countConfirm' || !this.countKey) return;
+    this.busy = true;
+    this.setData({ view: 'busy', busyText: t.saving });
+    const r = await this.backend.stockCount(product.product_id, countQty, countExpected, this.countKey);
+    this.busy = false;
+    return this.afterCount(r);
+  },
+
+  async afterCount(r) {
+    const { t } = this.data;
+    if (r.ok) {
+      this.countKey = '';
+      const p = r.data.product;
+      const msg = r.data.status === 'no_change' ? t.countNoChange
+        : t.countDone + ': ' + (r.data.diff > 0 ? '+' : '') + r.data.diff + ' -> ' + p.stock_qty + ' ' + p.unit;
+      this.setData({ view: 'detail', product: p, busyText: '', message: msg, opStatus: 'done', opText: t.opDone + ' · ' + t.serverSaved + ' · ' + msg });
+      await this.loadProducts();
+      await this.loadStatusLine(p.product_id);
+      if (r.data.status !== 'no_change') await this.checkExcel(3);
+      return;
+    }
+    const kind = r.error && r.error.kind;
+    if (kind === 'NETWORK' || kind === 'TIMEOUT' || kind === 'BAD_RESPONSE' || r.status >= 500) {
+      // keep the key: "check status" asks the server, "retry" resends the SAME key (applied at most once)
+      this.setData({ view: 'countPending', busyText: '', pendingText: t.countUncertain, message: describeError(r, t),
+        opStatus: 'uncertain', opText: t.opUncertain + ' · ' + t.checkStatus });
+      await this.refreshConnection();
+      return;
+    }
+    this.countKey = '';
+    if (r.error && r.error.code === 'STOCK_CHANGED_SINCE_VIEW' && r.error.details) {
+      const now = r.error.details.stock_qty;
+      this.setData({ view: 'count', busyText: '', countExpected: now, countDiff: diffText(this.data.countQty, now),
+        product: Object.assign({}, this.data.product, { stock_qty: now }),
+        message: t.countStockChanged + ' (' + t.stock + ' ' + now + ')', opStatus: 'failed', opText: t.opFailed + ' · ' + t.countStockChanged });
+      return;
+    }
+    const reason = describeError(r, t);
+    this.setData({ view: 'count', busyText: '', message: reason, opStatus: 'failed', opText: t.opFailed + ' · ' + reason });
+  },
+
+  async checkCountStatus() {
+    const { t } = this.data;
+    if (this.busy || !this.countKey) return;
+    this.busy = true;
+    const s = await this.backend.operationStatus(this.countKey);
+    this.busy = false;
+    if (!s.ok) { this.setData({ message: describeError(s, t) }); return; }
+    if (s.data.applied) {
+      return this.afterCount({ ok: true, data: { status: 'adjusted', diff: s.data.transaction.quantity_delta, product: s.data.product } });
+    }
+    this.setData({ pendingText: t.notApplied, message: t.notApplied });
+  },
+
+  async retryCount() {
+    if (!this.countKey || this.busy) return;
+    this.setData({ view: 'countConfirm' });
+    return this.confirmCount();
+  },
+
+  leaveCountPending() {
+    this.countKey = '';
+    return this.goBack();
+  },
+
+  async countVoice() {
+    const { t } = this.data;
+    if (this.busy) return;
+    if (!speechAvailable()) { this.setData({ message: t.noSpeech }); return; }
+    this.setData({ message: t.countVoiceHint });
+    let text = '';
+    try {
+      text = await recognizeOnce(CONFIG.SPEECH_LANG, 8000);
+    } catch (error) {
+      this.setData({ message: t.noSpeech + ' (' + String(error && error.message) + ')' });
+      return;
+    }
+    return this.handleCountText(text);
+  },
+
+  // Also used for typed text in the Simulator and by tests. Never applies anything by itself.
+  handleCountText(text) {
+    const { t } = this.data;
+    const n = parseCount(text);
+    if (n === null) { this.setData({ lastHeard: text, message: t.heard + ': ' + text + ' / ' + t.unrecognized }); return; }
+    this.setCount(n);
+    this.setData({ lastHeard: text, message: t.heard + ': ' + text });
   },
 
   // ---------------------------------------------------------------- history
@@ -263,10 +500,29 @@ export default {
     if (!r.ok) { this.setData({ view: 'list', busyText: '', message: describeError(r, t) }); return; }
     if (r.data.status === 'matched') return this.showProduct(r.data.product);
     if (r.data.status === 'candidates' && r.data.candidates.length) {
-      this.setData({ view: 'candidates', busyText: '', candidates: r.data.candidates.map((c) => c.product), message: t.candidates });
+      // Candidates are never a match: the wearer picks one, then the use still needs its own confirmation.
+      const source = r.data.candidate_source || (r.data.candidates[0] && r.data.candidates[0].source) || 'ocr';
+      this.candidateSource = source;
+      const candidates = r.data.candidates.map((c) => Object.assign({}, c.product, {
+        label: c.product.product_name + (c.confidence ? ' · ' + c.confidence : ''),
+        reason: c.reason ? String(c.reason).slice(0, 60) : '',
+        source: c.source || source,
+      }));
+      this.setData({ view: 'candidates', busyText: '', candidates, candidateTitle: source === 'vision' ? t.visionCandidates : t.candidates,
+        message: source === 'vision' ? t.visionCandidates : t.candidates });
       return;
     }
     this.setData({ view: 'list', busyText: '', message: t.unrecognized });
+  },
+
+  sendFeedback(method, outcome, productId) {
+    if (this.backend.mode !== 'SERVER' || !this.backend.feedback) return;
+    this.backend.feedback(method, outcome, productId); // fire-and-forget analytics
+  },
+
+  manualFallback() {
+    if (this.data.view === 'candidates') this.sendFeedback(this.candidateSource || 'ocr', 'manual_fallback', null);
+    return this.goBack();
   },
 
   // ---------------------------------------------------------------- voice
@@ -319,6 +575,7 @@ export default {
       <text class="title">{{t.inventory}}</text>
       <text class="mode">{{modeText}}</text>
     </view>
+    <button class="act small" ink:if="{{mode === 'SERVER' && connState !== 'CONNECTED' && view !== 'busy'}}" bindtap="recheck">{{t.recheck}}</button>
 
     <view class="body" ink:if="{{view === 'list'}}">
       <text class="label">{{t.products}}</text>
@@ -330,6 +587,7 @@ export default {
         <button class="act" bindtap="identifyByPhoto">{{t.photoId}}</button>
         <button class="act" bindtap="voiceCommand">{{t.voice}}</button>
         <button class="act" bindtap="loadProducts">{{t.refresh}}</button>
+        <button class="act" bindtap="openDiag">{{t.diag}}</button>
       </view>
     </view>
 
@@ -345,7 +603,46 @@ export default {
         <button class="act primary" bindtap="askUseOne">{{t.useOne}}</button>
         <button class="act" bindtap="voiceCommand">{{t.voice}}</button>
         <button class="act" bindtap="showHistory">{{t.history}}</button>
+        <button class="act" ink:if="{{mode === 'SERVER'}}" bindtap="startCount">{{t.countMode}}</button>
         <button class="act" bindtap="goBack">{{t.back}}</button>
+      </view>
+      <text class="sub" ink:if="{{statusLine}}">{{statusLine}}</text>
+    </view>
+
+    <view class="body" ink:elif="{{view === 'count'}}">
+      <text class="name">{{t.countMode}} · {{product.product_name}}</text>
+      <view class="stock">
+        <text class="label">{{t.countTitle}}</text>
+        <text class="qty">{{countQty}}</text>
+        <text class="unit">{{t.countDiff}} {{countDiff}}</text>
+      </view>
+      <text class="meta">{{t.stock}} {{countExpected}} {{product.unit}}</text>
+      <view class="actions">
+        <button class="act" bindtap="countMinus1">-1</button>
+        <button class="act" bindtap="countPlus1">+1</button>
+        <button class="act" bindtap="countMinus10">-10</button>
+        <button class="act" bindtap="countPlus10">+10</button>
+        <button class="act" bindtap="countVoice">{{t.voice}}</button>
+        <button class="act primary" bindtap="askCountApply">{{t.countApply}}</button>
+        <button class="act" bindtap="cancelCount">{{t.back}}</button>
+      </view>
+    </view>
+
+    <view class="body" ink:elif="{{view === 'countConfirm'}}">
+      <text class="name">{{t.countConfirmQ}}</text>
+      <text class="meta">{{product.product_name}}: {{countExpected}} -> {{countQty}} ({{countDiff}}) {{product.unit}}</text>
+      <view class="actions">
+        <button class="act primary" bindtap="confirmCount">{{t.confirm}}</button>
+        <button class="act" bindtap="cancelCountApply">{{t.cancel}}</button>
+      </view>
+    </view>
+
+    <view class="body" ink:elif="{{view === 'countPending'}}">
+      <text class="name">{{pendingText}}</text>
+      <view class="actions">
+        <button class="act primary" bindtap="checkCountStatus">{{t.checkStatus}}</button>
+        <button class="act" bindtap="retryCount">{{t.retry}}</button>
+        <button class="act" bindtap="leaveCountPending">{{t.back}}</button>
       </view>
     </view>
 
@@ -370,11 +667,15 @@ export default {
     </view>
 
     <view class="body" ink:elif="{{view === 'candidates'}}">
+      <text class="label">{{candidateTitle}}</text>
       <scroll-view class="list" scroll-y="true">
-        <button ink:for="{{candidates}}" class="row" data-id="{{item.product_id}}" bindtap="selectProduct">{{item.product_name}}</button>
+        <view ink:for="{{candidates}}" class="cand">
+          <button class="row" data-id="{{item.product_id}}" bindtap="selectProduct">{{item.label}}</button>
+          <text class="line" ink:if="{{item.reason}}">{{item.reason}}</text>
+        </view>
       </scroll-view>
       <view class="actions">
-        <button class="act" bindtap="goBack">{{t.back}}</button>
+        <button class="act" bindtap="manualFallback">{{t.manualSelect}}</button>
       </view>
     </view>
 
@@ -392,7 +693,9 @@ export default {
     </view>
 
     <text class="status" ink:if="{{busyText && view !== 'busy'}}">{{busyText}}</text>
-    <text class="status" ink:if="{{message}}">{{message}}</text>
+    <text class="status" ink:if="{{opText}}">{{opText}}</text>
+    <text class="sub" ink:if="{{excelLine}}">{{excelLine}}</text>
+    <text class="status" ink:if="{{message && !opText}}">{{message}}</text>
   </view>
 </page>
 
@@ -512,6 +815,21 @@ export default {
   color: rgba(64, 255, 94, 0.72);
   font-family: monospace;
   font-size: 11px;
+  line-height: 16px;
+}
+.cand {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.small {
+  font-size: 12px;
+  line-height: 16px;
+  padding: 3px 8px;
+}
+.sub {
+  color: rgba(64, 255, 94, 0.72);
+  font-size: 12px;
   line-height: 16px;
 }
 .status {

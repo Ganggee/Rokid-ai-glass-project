@@ -119,3 +119,18 @@
 8. 병합 기준 보관 범위(최근 50회 또는 90일, 최대 5000 + 하루 1개)를 벗어난 사본은 `blocked` → 관리 화면에서 명시적으로 해결해야 합니다.
 9. '1인분'은 원자료의 식품중량 열입니다(쌀밥 100 g). 집에서 먹는 한 공기와 다를 수 있습니다.
 6. 실제 OneDrive/Google Drive 동기화 클라이언트와 Windows 파일 잠금은 시뮬레이션(PermissionError 주입, `~$` 잠금 파일, 잘린 zip)으로만 시험했습니다. 여러 워커 프로세스 사이 잠금은 없으므로 서버는 `--workers 1`로 실행해야 합니다.
+
+
+# Task 1 고도화 결과 (2026-11-28, development sandbox)
+자세한 상태표·커밋: [task1-progress.md](task1-progress.md).
+
+| 영역 | 결과 | 증거 수준 |
+|---|---|---|
+| 연결 상태 판정·오프라인 차단·미확정 자동 복구 | 동작 | BACKEND PASS, AIUI HARNESS PASS |
+| E2E 20→19→재진입→서버 재기동→Excel 19→Excel +5→안경 24 | 동작 | AIUI HARNESS PASS (실제 FastAPI + SQLite + .xlsx, 로컬 디스크) |
+| 기기 점검 화면·증거 로그 | 동작 | AIUI HARNESS PASS / 실기기 NOT VERIFIED |
+| QR(RDP1 DEMO 라벨) → OCR(kor+eng) → Vision 후보(mock) | 동작, Vision 결과로 차감하지 않음 | BACKEND PASS, AIUI HARNESS PASS / anthropic 공급자 NOT VERIFIED |
+| Excel 비보존 내용 감지·백업·알림, 관리 화면 지표 | 동작 | BACKEND PASS (로컬 디스크) / OneDrive·Google Drive NOT VERIFIED |
+| 재고 실사·낮은 재고·유효기간·LOT 조회·보고서 | 동작 | BACKEND PASS, AIUI HARNESS PASS |
+| 다중 LOT | **미지원** (평가 문서만) | — |
+| Simulator / RV101 | 실행하지 않음 | NOT VERIFIED |

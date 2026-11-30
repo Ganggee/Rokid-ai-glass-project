@@ -28,6 +28,7 @@ class Product(BaseModel):
     lot_no: Optional[str] = None
     expiration_date: Optional[str] = None
     location: Optional[str] = None
+    low_stock_threshold: Optional[int] = None
     is_demo: bool = False
     updated_at: str
 
@@ -92,6 +93,7 @@ class ResolveResult(BaseModel):
     candidates: list[dict[str, Any]] = []
     evidence: list[dict[str, Any]] = []
     message: str = ""
+    candidate_source: Optional[str] = None  # ocr | vision when status == candidates
 
 
 class ParseCommandRequest(BaseModel):

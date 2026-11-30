@@ -1,6 +1,6 @@
 # AIUI capability matrix (Rokid Glasses RV101, AIUI Studio Global)
 
-조사 기준: 공식 `aiui-dev` Skill 및 문서 — https://github.com/yodaos-project/AIUI (jsar-project/AIUI 와 동일 내용), 2026-11-04 `main` 브랜치.
+조사 기준: 공식 `aiui-dev` Skill 및 문서 — https://github.com/yodaos-project/AIUI (jsar-project/AIUI 와 동일 내용). 최초 2026-11-04, Task 1에서 2026-11-27 커밋 7406fdd 기준으로 재확인(카메라·저장소·fetch·음성 API 변경 없음, 미디어 라이브러리·onNetworkStatus 상세 추가).
 판정 기호: **확인됨(문서)** = 공식 Skill/문서에 시그니처가 명시됨 · **확인됨(하네스)** = 문서 API를 사용한 코드가 공식 bench 로더에서 동작 ·
 **실기기 검증 필요** = 문서상 존재하나 RV101에서 직접 확인하지 않음 · **미지원/미확인** = 문서 근거 없음.
 
@@ -26,7 +26,8 @@
 | GitHub Import (Studio) | 확인됨(문서) · Private 저장소 접근 미확인 | Quickstart III Method 3 | `aiui-agent/` 단독 디렉터리로 Import 가능 구조 | **Local folder import** |
 | 음성 출력(TTS) | 확인됨(문서) · **한국어 NOT VERIFIED** | `apis/ai.md` — `speechSynthesis.speak(new SpeechSynthesisUtterance(text), 'enqueue'|'immediate')`; `utterance.lang`은 "not currently supported", 문서상 음성 ID는 중국어·영어만, `cancel()`/이벤트 없음 | `lib/device.js speakText()` — 식사 일지 '읽어 주기'에서 1회 호출. 문장은 서버가 ≤150자·≤3문장으로 생성 | HUD 텍스트가 항상 1차 출력 (`ttsUnavailable` 안내) |
 | 날짜·끼니 음성 명령 | 서버 파서 확인됨(테스트) · 실기기 STT 결과 형식 NOT VERIFIED | STT가 '십일월 육일' 같은 한글 수사로 줄 수 있음 → 서버가 정규화 | `POST /api/v1/meal-logs/parse-command` | 버튼(오늘/어제/이전·다음 날) |
-| 온디바이스 LLM 이미지 입력 | 문서 존재 · 미사용 | `apis/ai.md` LanguageModel `image_url` | 사용 안 함(음식 분류 확장 후보) | 서버 측 분류 |
+| 온디바이스 LLM 이미지 입력 | 문서 존재 · **data URL 수용 여부 미확인** | `apis/ai.md` — `import { LanguageModel } from 'language-model'`, `availability()`, `create()`, `session.prompt([{role:'user', content:[text, {type:'image_url', image_url:{url}}]}])`. url에 촬영 사진 data URL을 넣을 수 있는지는 문서에 없음 | 기기 점검 화면 '기기 AI 이미지' 버튼: availability와 이미지 질의 응답을 `device-reports?kind=ai`에 기록(Task 1 P1-A). 재고 인식에는 쓰지 않음 | 서버 측 Vision 후보(`VISION_PROVIDER`), 수동 목록 |
+| 연결 상태 이벤트 | 확인됨(문서) · 실기기 검증 필요 | `events.md` "Network Status" — Page `onNetworkStatus(event)`(`online`, `status`, `networkType`, `validated`, `transport`). online이어도 요청 성공을 보장하지 않음 | 재고·Home: offline이면 배지 즉시 OFFLINE, online이면 `/health`+`connection-check`로 실제 재확인(Task 1 P0-A) | '연결 재확인' 버튼 |
 
 ## 공식 검증 도구 사용 결과
 - `bench/src/validator.js validateWorkspace(aiui-agent)` → **issues 0** (manifest, 라우트, 태그, 핸들러, 스타일 규칙).

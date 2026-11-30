@@ -31,6 +31,20 @@ python scripts\import_inventory.py sample-data\real\inventory.xlsx --mapping map
 
 Import 모드: `seed`(신규만 생성, 기존 재고 유지 — 재수입 안전) · `adjust`(기존 재고를 파일 값으로 조정, `adjust` 이력 기록) · `metadata`(이름/코드/LOT만 갱신).
 
+## QR·바코드 값 규칙 (Task 1 P1-A)
+실제 라벨에 무엇이 들어 있는지(품목·LOT·일련번호·GTIN)는 **NOT VERIFIED**입니다. 그래서 다음 규칙으로만 매칭합니다.
+
+| 순서 | 규칙 | 예 | 결과 |
+|---|---|---|---|
+| 1 | 디코딩한 문자열 전체가 `qr_value`·`barcode`·`product_id`와 **정확히 일치** | `CARE-SENS-AIR-SENSOR` | 제품 확정(차감은 확인 화면 후) |
+| 2 | PoC 전용 **DEMO 라벨** `RDP1\|P=<product_id>\|L=<lot>\|S=<serial>\|E=<yyyy-mm-dd>` (P 필수) | `RDP1\|P=HICARDI-PATCH\|L=DEMO-LOT-C\|S=42` | 제품 확정 + LOT·일련번호·유효기간을 근거로 표시, DB LOT와 다르면 `lot_mismatch` |
+| 3 | GS1 형식(`(01)…`, `]C1…`, `https://id.gs1.org/…`) | `(01)08800000000019(10)LOTX` | **감지만 하고 해석하지 않음** → 목록에서 선택 |
+| 그 외 | — | — | 인식 실패 → 목록에서 선택 |
+
+실제 라벨을 받으면, 라벨 전체 문자열을 `qr_value`/`barcode` 열에 넣는 방법이 가장 안전합니다. 구조 해석(LOT·일련번호)이 필요하면 `backend/app/services/code_schemes.py`에 새 규칙을 추가하세요.
+
+QR·바코드로 못 찾으면 글자 인식(OCR, `OCR_LANG=kor+eng` 권장)을 하고, 그다음 선택 기능인 AI Vision 후보(`VISION_PROVIDER`)를 씁니다. 둘 다 **후보**만 보여 주며, 사용자가 고른 뒤에도 차감은 확인 화면을 거칩니다.
+
 ## Excel 동기화 (서버 SERVER 모드 전용)
 안경 LOCAL 모드의 재고는 안경 저장소의 JSON이라 Excel과 연결되지 않습니다. Excel 연동은 서버(SQLite 정본)에서 합니다.
 ```powershell

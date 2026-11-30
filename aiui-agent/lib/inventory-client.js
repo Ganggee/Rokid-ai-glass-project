@@ -102,6 +102,17 @@ export const serverInventory = {
   async resolveCode(code) { return request(base + '/resolve-code', { method: 'POST', json: { code: String(code), code_type: 'auto' } }); },
   async operationStatus(key) { return request(base + '/operations/' + encodeURIComponent(key)); },
   async parseCommand(text) { return request(base + '/parse-command', { method: 'POST', json: { text } }); },
+  // What the wearer did with a recognition result (analytics only; never changes stock).
+  async feedback(method, outcome, productId) {
+    return request(base + '/recognition-feedback', { method: 'POST', json: { method, outcome, product_id: productId || null } });
+  },
+  // Task 1 P1-C. Count = absolute quantity seen; expected = stock shown when counting started.
+  async stockCount(productId, counted, expected, key) {
+    return request(base + '/stock-count', { method: 'POST', json: {
+      product_id: productId, counted_qty: counted, expected_stock: expected, idempotency_key: key, confirmed: true,
+      client_timestamp: new Date().toISOString() } });
+  },
+  async productStatus(productId) { return request(base + '/products/' + encodeURIComponent(productId) + '/status'); },
   cached() { return readJson(KEYS.cache, null); },
 };
 

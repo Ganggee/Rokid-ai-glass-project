@@ -5,7 +5,7 @@ Schema changes are additive: each statement is idempotent so `init_db` can run
 on every start without losing data.
 """
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_meta (
@@ -244,6 +244,17 @@ CREATE TABLE IF NOT EXISTS api_logs (
     duration_ms REAL NOT NULL,
     error_code  TEXT
 );
+
+-- Task 1 (v3): evidence log for on-device checks (connection / camera / speech / keys / display).
+-- Never stores photo bytes; speech text is truncated. Used to prove what the RV101 actually did.
+CREATE TABLE IF NOT EXISTS device_reports (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at  TEXT NOT NULL,
+    kind        TEXT NOT NULL,       -- connection | camera | speech | keys | display | note
+    outcome     TEXT NOT NULL,       -- ok | fail | partial
+    client      TEXT,                -- e.g. aiui-agent 0.2.0 / simulator / rv101 (self-declared)
+    detail_json TEXT NOT NULL
+);
 """
 
 
@@ -267,5 +278,14 @@ MIGRATION_COLUMNS = {
     ],
     "meal_log_items": [
         ("volume_ml", "REAL"),
+    ],
+    # M3 added this column to CREATE TABLE while still at v1 and never migrated it: a database created at
+    # commit 768faa0 (M0/M1) failed every meal photo upload with HTTP 500 (pre-merge review MIG-01).
+    "meal_images": [
+        ("detected_regions", "TEXT"),
+    ],
+    # Task 1 (v3): per-product low-stock alert threshold (NULL = no alert). Additive only.
+    "products": [
+        ("low_stock_threshold", "INTEGER"),
     ],
 }

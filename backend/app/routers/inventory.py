@@ -5,7 +5,7 @@ import json
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Body, Depends, File, Form, Query, Request, UploadFile
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from .. import errors
 from ..config import Settings
@@ -15,11 +15,28 @@ from ..schemas import (
     ErrorResponse, ImportCommitRequest, ImportPreview, OperationStatus, ParseCommandRequest, ParsedCommand,
     Product, ProductList, ResolveCodeRequest, ResolveResult, TransactionList, UseRequest, UseResponse,
 )
-from ..services import excel_sync, image_recognition, inventory_service as inv
+from ..services import excel_sync, image_recognition, inventory_ops, inventory_service as inv
 from ..services.image_io import read_image_from_request
 
 router = APIRouter(prefix="/api/v1/inventory", tags=["inventory"], dependencies=[Depends(require_token)],
                    responses={401: {"model": ErrorResponse}, 422: {"model": ErrorResponse}})
+
+
+@router.get("/connection-check")
+def connection_check(request: Request, settings: Settings = Depends(get_settings), conn=Depends(get_conn)):
+    """Authenticated, read-only round trip for the glasses' connection badge (Task 1 P0-A).
+    A 200 here proves: network path, TLS, bearer token and a SQLite read all work. Never writes."""
+    from ..db import utcnow
+    from ..main import APP_VERSION
+
+    products = conn.execute("SELECT COUNT(*) FROM products").fetchone()[0]
+    xs = excel_sync.status(conn, settings.inventory_xlsx_path, settings)
+    excel = {"enabled": xs.get("enabled", False), "state": xs.get("state"),
+             "reason_text": xs.get("reason_text") or excel_sync.reason_text(xs.get("state", "disabled"), {}, False),
+             "pending_export": xs.get("pending_export", False),
+             "change_seq": xs.get("change_seq"), "exported_seq": xs.get("exported_seq"),
+             "content_not_preserved": bool(xs.get("notice"))}
+    return {"ok": True, "server_time": utcnow(), "version": APP_VERSION, "products": products, "excel_sync": excel}
 
 
 @router.get("/products", response_model=ProductList)
@@ -75,7 +92,28 @@ def resolve_code(body: ResolveCodeRequest, conn=Depends(get_conn)):
 async def resolve_image(request: Request, settings: Settings = Depends(get_settings), conn=Depends(get_conn)):
     """Product photo -> QR/barcode match, or OCR-based candidates, or `unrecognized`. Never changes stock."""
     image = await read_image_from_request(request, settings.max_upload_bytes)
-    return image_recognition.resolve_image(conn, image.raw, ocr_enabled=settings.ocr_enabled, ocr_lang=settings.ocr_lang)
+    return image_recognition.resolve_image(conn, image.raw, ocr_enabled=settings.ocr_enabled, ocr_lang=settings.ocr_lang,
+                                           settings=settings)
+
+
+@router.get("/recognition-capabilities")
+def recognition_capabilities(settings: Settings = Depends(get_settings)):
+    """Which recognition stages are usable on this server (QR -> OCR languages -> Vision provider)."""
+    return image_recognition.capabilities(settings)
+
+
+class RecognitionFeedback(BaseModel):
+    method: Literal["qr", "barcode", "ocr", "vision", "manual"]
+    outcome: Literal["selected", "rejected", "manual_fallback"]
+    product_id: Optional[str] = Field(default=None, max_length=128)
+
+
+@router.post("/recognition-feedback", status_code=201)
+def recognition_feedback(body: RecognitionFeedback, conn=Depends(get_conn)):
+    """What the wearer did with a recognition result (picked a candidate, rejected, fell back to the list).
+    Feeds recognition-stats for the PoC report. Never changes stock."""
+    inv.record_recognition(conn, body.method, "user_" + body.outcome)
+    return {"recorded": True, "kind": body.method, "outcome": "user_" + body.outcome}
 
 
 @router.get("/recognition-stats")
@@ -150,3 +188,116 @@ def excel_sync_resolve(body: ExcelResolveRequest, settings: Settings = Depends(g
 @router.get("/excel-sync/status")
 def excel_sync_status(settings: Settings = Depends(get_settings), conn=Depends(get_conn)):
     return excel_sync.status(conn, settings.inventory_xlsx_path, settings)
+
+
+@router.post("/excel-sync/acknowledge-notice")
+def excel_sync_ack(settings: Settings = Depends(get_settings), conn=Depends(get_conn)):
+    """Clear the 'content not preserved' notice after the operator has read it (the backup copy stays)."""
+    excel_sync.require_enabled(settings)
+    return excel_sync.acknowledge_notice(conn)
+
+
+# ---------------------------------------------------------------- Task 1 P1-C: count / low stock / expiry / LOT / report
+class StockCountRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    product_id: str = Field(min_length=1, max_length=128)
+    counted_qty: int = Field(ge=0, le=1_000_000, description="what the wearer physically counted")
+    expected_stock: int = Field(ge=0, description="the stock shown when counting started; mismatch -> 409 STOCK_CHANGED_SINCE_VIEW")
+    idempotency_key: str = Field(min_length=8, max_length=128, pattern=r"^[A-Za-z0-9_.:\-]+$")
+    confirmed: bool = Field(description="true only after the HUD showed the difference and the wearer confirmed")
+    client_timestamp: Optional[str] = Field(default=None, max_length=64)
+    note: Optional[str] = Field(default=None, max_length=200)
+
+
+@router.post("/stock-count", responses={400: {"model": ErrorResponse}, 404: {"model": ErrorResponse},
+                                       409: {"model": ErrorResponse}})
+def stock_count(body: StockCountRequest, request: Request, conn=Depends(get_conn)):
+    """Count mode: counted -> difference -> confirm -> one 'adjust' transaction (source stock_count).
+    Difference 0 writes nothing (status no_change). Idempotent per key."""
+    r = inventory_ops.stock_count(conn, product_id=body.product_id, counted_qty=body.counted_qty,
+                                  expected_stock=body.expected_stock, idempotency_key=body.idempotency_key,
+                                  confirmed=body.confirmed, note=body.note, client_timestamp=body.client_timestamp)
+    if r["status"] == "adjusted" and not r["replayed"]:
+        request.app.state.excel_notify()
+    return r
+
+
+class ThresholdRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    low_stock_threshold: Optional[int] = Field(ge=0, le=1_000_000, description="alert when stock <= this; null = off")
+
+
+@router.put("/products/{product_id}/low-stock-threshold", response_model=Product,
+            responses={404: {"model": ErrorResponse}})
+def put_threshold(product_id: str, body: ThresholdRequest, conn=Depends(get_conn)):
+    """Server-only setting (not an Excel column). Never changes stock."""
+    return inventory_ops.set_low_stock_threshold(conn, product_id, body.low_stock_threshold)
+
+
+@router.get("/products/{product_id}/status", responses={404: {"model": ErrorResponse}})
+def product_status(product_id: str, settings: Settings = Depends(get_settings), conn=Depends(get_conn)):
+    """Product + low-stock flag + expiry status (expired / expiring_soon / ok / none / unparsed) for the HUD."""
+    return inventory_ops.product_status(conn, product_id, settings.expiry_warning_days)
+
+
+@router.get("/alerts")
+def get_alerts(settings: Settings = Depends(get_settings), conn=Depends(get_conn)):
+    """Low stock (stock <= threshold) and expiry within EXPIRY_WARNING_DAYS (or already expired)."""
+    return inventory_ops.alerts(conn, settings.expiry_warning_days)
+
+
+@router.get("/lots/{lot_no}")
+def get_lot(lot_no: str, settings: Settings = Depends(get_settings), conn=Depends(get_conn)):
+    """Which product row carries this LOT (single LOT per product row; no per-LOT stock)."""
+    return inventory_ops.lot_lookup(conn, lot_no, settings.expiry_warning_days)
+
+
+@router.get("/report")
+def get_report(days: int = Query(default=30, ge=1, le=365), settings: Settings = Depends(get_settings),
+               conn=Depends(get_conn)):
+    """PoC report: transactions by type/source, stock counts, alerts, recognition outcomes and wearer choices."""
+    return inventory_ops.report(conn, settings.expiry_warning_days, days)
+
+
+# ---------------------------------------------------------------- Task 1 P0-B: device evidence log
+class DeviceReportRequest(BaseModel):
+    kind: Literal["connection", "camera", "speech", "keys", "display", "ai", "note"]
+    outcome: Literal["ok", "fail", "partial"]
+    client: Optional[str] = Field(default=None, max_length=60,
+                                  description="self-declared, e.g. 'aiui-agent 0.2.0 rv101' or 'simulator'")
+    detail: dict = Field(default_factory=dict, description="<= 4 KB JSON; speech 'transcript' truncated to 100 chars")
+
+
+@router.post("/device-reports", status_code=201)
+def device_report_add(body: DeviceReportRequest, conn=Depends(get_conn)):
+    """Store one on-device check result (evidence for the device checklist). Never touches stock."""
+    from ..services import device_reports
+
+    return device_reports.add_report(conn, body.kind, body.outcome, body.detail, body.client)
+
+
+@router.get("/device-reports")
+def device_report_list(kind: Optional[str] = Query(default=None, max_length=20), limit: int = Query(50, ge=1, le=500),
+                       conn=Depends(get_conn)):
+    from ..services import device_reports
+
+    items = device_reports.list_reports(conn, kind, limit)
+    return {"items": items, "count": len(items)}
+
+
+@router.post("/diagnostics/photo",
+             openapi_extra={"requestBody": {"content": {
+                 "multipart/form-data": {"schema": {"type": "object", "properties": {"file": {"type": "string", "format": "binary"}}}},
+                 "application/json": {"schema": {"type": "object", "properties": {"image_base64": {"type": "string"}}}},
+             }}})
+async def diagnostics_photo(request: Request, settings: Settings = Depends(get_settings), conn=Depends(get_conn)):
+    """Camera check: report the uploaded photo's real format, size and decodable codes. The photo is NOT stored.
+    Optional headers: X-Client (self-declared device label), X-Client-Mime / X-Client-Bytes (what the page saw)."""
+    from ..services import device_reports
+
+    image = await read_image_from_request(request, settings.max_upload_bytes)
+    meta = {k: request.headers.get(h) for k, h in (("mime_type", "x-client-mime"), ("bytes", "x-client-bytes"),
+                                                    ("mode", "x-client-mode")) if request.headers.get(h)}
+    return device_reports.photo_diagnostics(image, request.headers.get("x-client"), meta, conn)

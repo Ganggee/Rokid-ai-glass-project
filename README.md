@@ -55,6 +55,10 @@ AIUI 검사는 공식 저장소의 `bench/src/validator.js`(정적 규칙)와 `b
 - **SERVER 모드**: SQLite가 정본. `POST /api/v1/inventory/use`는 `confirmed=true` + `idempotency_key` 필수, `BEGIN IMMEDIATE` 원자 처리, 음수 불가, 같은 키 재전송은 `replayed: true`로 1회만 반영.
 - 안경은 POST 전 pending 저널을 `wx.setStorageSync`에 기록 → 응답 유실/앱 종료 후 재진입 시 `GET /operations/{key}`로 확인(무작정 재전송 안 함).
 - **LOCAL DEMO 모드**: 서버 없이 안경 저장소에 재고 보관 → 단일 기기에서 20→19→재실행→19 확인용.
+- **Task 1 고도화** (브랜치 `feature/task1-inventory-device-integration`, 진행 기록 [docs/task1-progress.md](docs/task1-progress.md)):
+  실제 연결 상태 배지(LOCAL/CONNECTED/OFFLINE/AUTH_FAILED…), 오프라인 차감 차단·완료/실패/미확정 표시, 기기 점검 화면,
+  QR → OCR → (선택) Vision 후보 + 사람 확인, Excel 비보존 내용 백업·알림, 재고 실사·낮은 재고·유효기간 경고.
+  실기기 확인 절차: [docs/task1-device-checklist.md](docs/task1-device-checklist.md) · 보안: [docs/task1-security.md](docs/task1-security.md).
 
 ## 과업 2: 추정 정책
 - 섭취 비율은 2D 면적 기반 **추정치**. g는 초기 제공량이 있을 때만, 영양소는 g와 100g당 값이 있을 때만 계산. 없으면 `null` + 사유.
