@@ -425,7 +425,7 @@ def analyze(conn: sqlite3.Connection, upload_dir: Path, sid: str, method: str = 
                                             cvb.region_mask(before.shape, it["before_region"], s_b), plugin_masks[2], s_b)
                 if m is None:
                     warnings.append("model_found_no_mask_in_region - OpenCV baseline used for this food")
-                elif m.after_area_px is None:
+                elif m.after_area_px is None or m.after_area_px <= AFTER_NOT_DETECTED_SHARE * (m.before_area_px or 0):
                     # model miss in the after photo: check the same region with OpenCV; use it only if it really
                     # sees food left (a 0 px OpenCV result proves nothing either)
                     model["used"] = True

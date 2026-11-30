@@ -57,14 +57,17 @@ async function refreshSessions(){
 }
 async function newSession(){ const s = await api('/api/v1/meals/sessions', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'}); sid = s.session_id; await refreshSessions(); }
 async function delSession(){ if (sid && confirm('Delete session and photos?')) { await api('/api/v1/meals/' + sid, {method:'DELETE'}); sid = null; refreshSessions(); } }
+let lastMethod = 'auto', confirmed = [];  // positions the operator confirmed as completely eaten
 async function upload(){
   for (const [kind, id] of [['before','fb'],['after','fa']]) {
     const f = document.getElementById(id).files[0]; if (!f) continue;
     const fd = new FormData(); fd.append('file', f); await api(`/api/v1/meals/${sid}/photos/${kind}`, {method:'POST', body: fd});
   }
+  confirmed = [];  // a new photo needs a new look
   load(sid);
 }
 async function load(id){
+  if (id !== sid) confirmed = [];  // confirmations belong to one session
   sid = id; session = await api('/api/v1/meals/' + sid);
   items = session.items.map(i => ({label:i.label, nutrition_ref_id:i.nutrition_ref_id||'', initial_serving_grams:i.initial_serving_grams||'', serving_source:i.serving_source||'user', before_region:i.before_region, after_region:i.after_region}));
   if (!items.length) addItem(false);
@@ -112,7 +115,6 @@ async function saveItems(){
     if (i.before_region) o.before_region = i.before_region; if (i.after_region) o.after_region = i.after_region; return o; })};
   await api(`/api/v1/meals/${sid}/items`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)}); load(sid);
 }
-let lastMethod = 'auto', confirmed = [];  // positions the operator confirmed as completely eaten
 async function analyze(method){ if (method !== lastMethod) confirmed = []; lastMethod = method; show(await api(`/api/v1/meals/${sid}/analyze`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({method, confirmed_all_eaten: confirmed})})); }
 function confirmEaten(i){ if (!confirmed.includes(i)) confirmed.push(i); analyze(lastMethod); }
 const esc = x => String(x).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
