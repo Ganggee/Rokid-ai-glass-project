@@ -126,7 +126,8 @@ def test_same_food_in_two_separate_places_is_two_items(api):  # noqa: F811
     c = api()
     sid, truth = _meal(c, lambda t: [
         {"label": "배추김치", "before_region": t["김치"]["bbox"], "initial_serving_grams": 50, "serving_source": "user"},
-        {"label": "배추김치", "before_region": t["계란"]["bbox"], "initial_serving_grams": 50, "serving_source": "user"}])
+        # (was the egg region: the egg is completely gone, which now needs the person's confirmation)
+        {"label": "배추김치", "before_region": t["샐러드"]["bbox"], "initial_serving_grams": 50, "serving_source": "user"}])
     res = c.post(f"/api/v1/meals/{sid}/analyze", json={}).json()
     a, b = res["foods"]
     assert a["counted_in_totals"] and b["counted_in_totals"]
@@ -204,3 +205,132 @@ def test_tiny_region_inside_a_huge_one_is_flagged():
     tiny = {"type": "bbox", "x": 2000, "y": 1500, "w": 12, "h": 12}
     huge = {"type": "bbox", "x": 0, "y": 0, "w": 4000, "h": 3000}
     assert mc.region_shared_fraction(tiny, huge) > 0.9 and mc.region_shared_fraction(huge, tiny) > 0.9
+
+
+# ------------------------------------------------------------------ after-photo mask not detected != 100 % eaten
+class BlindAfterSam(FakeSam):
+    """Finds the food in the before photo but nothing in the after photo (a segmenter miss)."""
+    name = "blindaftersam"
+
+    seen = 0
+
+    def masks(self, image_bgr):
+        BlindAfterSam.seen += 1
+        return super().masks(image_bgr) if BlindAfterSam.seen % 2 == 1 else []   # analyze: before, then after
+
+
+class YellowSam(FakeSam):
+    """Segments the synthetic egg (yellow) - it is really gone in the after photo."""
+    name = "yellowsam"
+
+    def masks(self, image_bgr):
+        b, g, r = image_bgr[..., 0].astype(int), image_bgr[..., 1].astype(int), image_bgr[..., 2].astype(int)
+        return [{"mask": (r > 190) & (g > 160) & (b < 120), "label": None, "score": 0.9}]
+
+
+def _plug(monkeypatch, cls):
+    monkeypatch.setattr(ofm, "get_plugin", lambda name: cls() if name == cls.name else None)
+    FakeSam.calls = BlindAfterSam.seen = 0
+
+
+def _assert_not_computable(f):
+    assert f["after_area"] is None and f["after_mask_area_px"] is None
+    for k in ("estimated_remaining_ratio", "estimated_consumed_ratio", "estimated_consumed_grams", "kcal", "carbs_g",
+              "protein_g", "fat_g"):
+        assert f[k] is None, (k, f[k])
+    assert f["intake_status"] == "not_computable" and f["unknown_reason"] == "after_food_mask_not_detected"
+    assert any(w.startswith("after_food_mask_not_detected") for w in f["warnings"])
+    assert f["needs_user_confirmation"] == "all_eaten"
+
+
+def test_plugin_miss_in_after_photo_is_never_100_percent(api, monkeypatch):  # noqa: F811
+    _plug(monkeypatch, BlindAfterSam)
+    c = api(food_model_plugin="blindaftersam")
+    sid, truth = _meal(c, lambda t: [{"label": "배추김치", "before_region": t["김치"]["bbox"], "initial_serving_grams": 100,
+                                       "serving_source": "user"}])
+    f = c.post(f"/api/v1/meals/{sid}/analyze", json={"method": "model"}).json()["foods"][0]
+    # the model saw nothing after; the OpenCV check of the same region still sees the half portion -> its estimate
+    assert f["estimated_consumed_ratio"] is not None and f["estimated_consumed_ratio"] < 0.8
+    assert abs(f["estimated_consumed_ratio"] - truth["김치"]["eaten_ratio"]) < 0.15
+    assert f["analysis_method"] == "auto_mask_in_region"
+    assert any(w.startswith("model_found_no_after_mask") for w in f["warnings"])
+
+
+def test_food_really_gone_needs_confirmation_model_and_opencv(api, monkeypatch):  # noqa: F811
+    _plug(monkeypatch, YellowSam)
+    c = api(food_model_plugin="yellowsam")
+    sid, _ = _meal(c, lambda t: [{"label": "배추김치", "before_region": t["계란"]["bbox"], "initial_serving_grams": 50,
+                                   "serving_source": "user"}])
+    for method in ("model", "auto"):
+        res = c.post(f"/api/v1/meals/{sid}/analyze", json={"method": method}).json()
+        _assert_not_computable(res["foods"][0])
+        assert res["totals_complete"] is False and res["totals"]["kcal"] is None
+
+
+def test_user_confirmed_all_eaten_gives_100_percent(api):  # noqa: F811
+    c = api()
+    sid, _ = _meal(c, lambda t: [{"label": "배추김치", "before_region": t["계란"]["bbox"], "initial_serving_grams": 50,
+                                   "serving_source": "user"}])
+    res = c.post(f"/api/v1/meals/{sid}/analyze", json={"confirmed_all_eaten": [0]}).json()
+    f = res["foods"][0]
+    assert f["estimated_consumed_ratio"] == 1.0 and f["estimated_remaining_ratio"] == 0.0
+    assert f["estimated_consumed_grams"] == 50.0 and f["kcal"] is not None and f["all_eaten_confirmed"] is True
+    assert f["needs_user_confirmation"] is None and any("confirmed" in a for a in f["assumptions"])
+    assert res["totals_complete"] is True
+
+
+def test_confirmation_does_not_override_food_still_visible(api):  # noqa: F811
+    c = api()
+    sid, truth = _meal(c, lambda t: [{"label": "배추김치", "before_region": t["김치"]["bbox"]}])
+    f = c.post(f"/api/v1/meals/{sid}/analyze", json={"confirmed_all_eaten": [0]}).json()["foods"][0]
+    assert abs(f["estimated_consumed_ratio"] - truth["김치"]["eaten_ratio"]) < 0.15 and f["all_eaten_confirmed"] is False
+    assert any(w.startswith("all_eaten_confirmation_ignored") for w in f["warnings"])
+
+
+def test_one_undetected_food_keeps_the_others_and_marks_totals_partial(api):  # noqa: F811
+    c = api()
+    sid, truth = _meal(c, lambda t: [
+        {"label": "쌀밥", "before_region": t["밥"]["bbox"], "initial_serving_grams": 200, "serving_source": "user"},
+        {"label": "배추김치", "before_region": t["계란"]["bbox"], "initial_serving_grams": 50, "serving_source": "user"},
+        {"label": "배추김치", "before_region": t["김치"]["bbox"], "initial_serving_grams": 50, "serving_source": "user"}])
+    res = c.post(f"/api/v1/meals/{sid}/analyze", json={}).json()
+    rice, egg, kimchi = res["foods"]
+    assert abs(rice["estimated_consumed_ratio"] - truth["밥"]["eaten_ratio"]) < 0.15 and rice["kcal"] is not None
+    assert abs(kimchi["estimated_consumed_ratio"] - truth["김치"]["eaten_ratio"]) < 0.15 and kimchi["kcal"] is not None
+    _assert_not_computable(egg)
+    assert res["totals_complete"] is False and res["totals_excluded_foods"] == ["배추김치"]
+    assert res["totals"]["kcal"] == round(rice["kcal"] + kimchi["kcal"], 1)
+
+
+def test_measure_with_plugin_reports_missing_after_mask_as_none():
+    import numpy as np
+
+    region = np.zeros((100, 100), bool)
+    region[10:60, 10:60] = True
+    m = ofm.measure_with_plugin([{"mask": region.copy()}], [], region, "x", 1.0)
+    assert m.before_area_px == 2500 and m.after_area_px is None
+    assert m.warnings and m.warnings[0].startswith("after_food_mask_not_detected")
+
+
+def test_zero_after_area_is_not_eaten_without_confirmation():
+    f = mc.build_food_result("x", 10000, 0.0, 100, "user", None, "m", [], [])
+    assert f["estimated_consumed_ratio"] is None and any(w.startswith("after_food_mask_not_detected") for w in f["warnings"])
+    f = mc.build_food_result("x", 10000, None, 100, "user", None, "m", [], [])
+    assert f["estimated_consumed_ratio"] is None
+    f = mc.build_food_result("x", 10000, 0.0, 100, "user", None, "m", [], [], all_eaten_confirmed=True)
+    assert f["estimated_consumed_ratio"] == 1.0 and f["estimated_consumed_grams"] == 100.0
+    f = mc.build_food_result("x", 10000, 4000.0, 100, "user", None, "m", [], [])          # normal case unchanged
+    assert f["estimated_consumed_ratio"] == 0.6 and f["estimated_consumed_grams"] == 60.0
+
+
+
+def test_diary_from_session_keeps_the_undetected_food_without_numbers(api):  # noqa: F811
+    c = api()
+    sid, _ = _meal(c, lambda t: [
+        {"label": "배추김치", "before_region": t["김치"]["bbox"], "initial_serving_grams": 50, "serving_source": "user"},
+        {"label": "배추김치", "before_region": t["계란"]["bbox"], "initial_serving_grams": 50, "serving_source": "user"}])
+    c.post(f"/api/v1/meals/{sid}/analyze", json={})
+    log = c.post(f"/api/v1/meal-logs/from-session/{sid}", json={"meal_type": "lunch", "confirmed": True}).json()["log"]
+    egg = log["items"][1]
+    assert egg["grams"] is None and egg["kcal"] is None and egg["quantity"] is None
+    assert egg["null_reason"] == "after_food_mask_not_detected"

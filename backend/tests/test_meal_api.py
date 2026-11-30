@@ -49,6 +49,10 @@ def test_full_pipeline_auto_regions_and_nutrition(meal):
     assert res["alignment"]["status"] == "ok"
     assert res["is_demo"] is True and res["confidence"] in ("low", "medium")
     foods = {f["label"]: f for f in res["foods"]}
+    # the egg is completely gone: no food found after -> waits for the person's confirmation, never 100 % by itself
+    assert foods["계란"]["estimated_consumed_ratio"] is None and foods["계란"]["needs_user_confirmation"] == "all_eaten"
+    res = client.post(f"/api/v1/meals/{sid}/analyze", json={"method": "auto", "confirmed_all_eaten": [2]}).json()
+    foods = {f["label"]: f for f in res["foods"]}
     for label, t in truth.items():
         est = foods[label]["estimated_consumed_ratio"]
         assert est is not None and abs(est - t["eaten_ratio"]) <= TOL, (label, est, t["eaten_ratio"])
