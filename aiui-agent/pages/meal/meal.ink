@@ -14,7 +14,7 @@ import { onDeviceAvailability, photoDataUrl, recognizeOnDevice, serverImageDataU
 import { strings } from '../../lib/i18n.js';
 import {
   GRAM_OPTIONS, foodChoices, foodLine, foodRowText, forgetSession, mealClient, positionText, recallSession, rememberSession,
-  sourceTag, whyText,
+  sourceTag, whyText, totalsText,
 } from '../../lib/meal-client.js';
 
 export default {
@@ -93,6 +93,7 @@ export default {
     if (!r.ok) { this.setData({ view: 'start', busyText: '', message: describeError(r, t) }); return; }
     this.sid = r.data.session_id;
     rememberSession(this.sid);
+    this.confirmedAllEaten = [];
     this.setData({ view: 'before', busyText: '', sessionShort: this.sid.slice(0, 6), regions: [], resultLines: [] });
   },
 
@@ -118,6 +119,7 @@ export default {
   restart() {
     forgetSession();
     this.sid = null;
+    this.confirmedAllEaten = [];
     this.setData({ view: 'start', message: '', regions: [], resultLines: [], resultWarnings: [], canAnalyze: false });
   },
 
@@ -259,6 +261,7 @@ export default {
 
   retakeAfter() {
     if (this.busy) return;
+    this.confirmedAllEaten = [];  // a new after photo needs a new look
     this.setData({ view: 'after', resultGuide: '', message: '' });
   },
 
@@ -337,10 +340,19 @@ export default {
     if (this.busy || !this.sid) return;
     this.busy = true;
     this.setData({ view: 'busy', busyText: t.analyzing });
-    const r = await mealClient.analyze(this.sid, 'auto');
+    const r = await mealClient.analyze(this.sid, 'auto', this.confirmedAllEaten || []);
     this.busy = false;
     if (!r.ok) { this.setData({ view: 'after', busyText: '', canAnalyze: true, message: describeError(r, t) }); return; }
     this.showResult(r.data);
+  },
+
+  // the after photo showed no food for this item: only the wearer can say it was all eaten (then it is 100 %)
+  confirmAllEaten(event) {
+    const i = this._idx(event);
+    const row = (this.data.resultLines || [])[i];
+    if (!row || !row.confirmable || this.busy) return;
+    this.confirmedAllEaten = (this.confirmedAllEaten || []).concat([i]);
+    return this.analyze();
   },
 
   // ---------------------------------------------------------------- log the analysed meal in the diary
@@ -368,13 +380,13 @@ export default {
 
   showResult(res) {
     const { t } = this.data;
-    const lines = (res.foods || []).slice(0, 6).map((f, i) => ({ id: String(i), line: sourceTag(f, t) + foodLine(f, t) + whyText(f, t) }));
+    const lines = (res.foods || []).slice(0, 6).map((f, i) => ({ id: String(i), line: sourceTag(f, t) + foodLine(f, t) + whyText(f, t),
+      confirmable: f.needs_user_confirmation === 'all_eaten' }));
     const all = (res.foods || []).reduce((acc, f) => acc.concat(f.warnings || []), (res.warnings || []).slice());
     const misaligned = all.some((w) => /^(alignment_failed|camera_distance_changed|after_area_larger_than_before)/.test(String(w)));
     let summary = t.estimate + ' · ' + res.confidence;
-    if (res.totals && res.totals.kcal !== null && res.totals.kcal !== undefined) {
-      summary += ' · ' + Math.round(res.totals.kcal) + 'kcal' + (res.totals_complete ? '' : '+?');
-    }
+    const tot = totalsText(res, t);
+    if (tot) summary += ' · ' + tot;
     const warnings = (res.warnings || []).slice(0, 3).map((w, i) => ({ id: String(i), line: '! ' + String(w).slice(0, 60) }));
     this.setData({ view: 'result', busyText: '', resultLines: lines, resultSummary: summary, resultWarnings: warnings, isDemo: Boolean(res.is_demo),
       resultGuide: misaligned ? t.retakeGuide : '' });
@@ -453,7 +465,10 @@ export default {
       <text class="meta">{{resultSummary}}</text>
       <text class="badge" ink:if="{{isDemo}}">{{t.demo}}</text>
       <scroll-view class="list" scroll-y="true">
-        <text ink:for="{{resultLines}}" class="line">{{item.line}}</text>
+        <view ink:for="{{resultLines}}" class="region">
+          <text class="line">{{item.line}}</text>
+          <button class="act small" ink:if="{{item.confirmable}}" data-index="{{index}}" bindtap="confirmAllEaten">{{t.confirmAllEaten}}</button>
+        </view>
         <text ink:for="{{resultWarnings}}" class="warn">{{item.line}}</text>
       </scroll-view>
       <text class="warn" ink:if="{{resultGuide}}">{{resultGuide}}</text>

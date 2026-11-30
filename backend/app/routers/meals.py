@@ -111,7 +111,8 @@ def set_items(session_id: str, body: MealItemsRequest, conn=Depends(get_conn)):
 def analyze(session_id: str, body: AnalyzeRequest = Body(default=AnalyzeRequest()),
             settings: Settings = Depends(get_settings), conn=Depends(get_conn)):
     """Compare before/after photos per food. Ratios are estimates; grams/nutrients only with an initial serving."""
-    return meals.analyze(conn, settings.upload_dir, session_id, body.method, settings.food_model_plugin)
+    return meals.analyze(conn, settings.upload_dir, session_id, body.method, settings.food_model_plugin,
+                         confirmed_all_eaten=body.confirmed_all_eaten)
 
 
 @router.get("/{session_id}/results")

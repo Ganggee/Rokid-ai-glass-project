@@ -44,7 +44,8 @@ def unknown_reason(f: dict) -> str | None:
         if f.get("liquid_food"):
             return "liquid_food_area_not_reliable"
         for w in f["warnings"]:
-            for key in ("no_region_for_item", "before_area_missing", "no_food_detected_in_before_region",
+            for key in ("after_food_mask_not_detected", "no_region_for_item", "before_area_missing",
+                        "no_food_detected_in_before_region",
                         "after_area_larger_than_before", "alignment_failed"):
                 if w.startswith(key):
                     return key
@@ -265,15 +266,35 @@ def _round(v, n=1):
     return None if v is None else round(float(v), n)
 
 
+# After-photo food area at or below this share of the before area counts as "no food found after": that can be a
+# clean plate OR a segmentation miss, so it is never turned into 100 % eaten without the person's confirmation.
+AFTER_NOT_DETECTED_SHARE = 0.01
+NOT_DETECTED_WARNING = ("after_food_mask_not_detected - not counted as eaten: confirm 'all eaten' or retake the "
+                        "after photo")
+
+
 def build_food_result(label: str, before_px, after_px, initial_g, serving_source, ref, method: str,
-                      warnings: list[str], assumptions: list[str]) -> dict[str, Any]:
+                      warnings: list[str], assumptions: list[str], all_eaten_confirmed: bool = False) -> dict[str, Any]:
     remaining = consumed = None
+    needs_confirmation = None
+    confirmed_used = False
+    not_detected = after_px is None or (before_px is not None and before_px > 0
+                                        and after_px <= AFTER_NOT_DETECTED_SHARE * before_px)
     if before_px is None or before_px <= 0:
         warnings.append("before_area_missing")
     elif "no_food_detected_in_before_region" in warnings:
         pass
+    elif not_detected and all_eaten_confirmed:
+        remaining, consumed, confirmed_used = 0.0, 1.0, True
+        assumptions.append("no food found in the after photo and the person confirmed it was all eaten")
+    elif not_detected:
+        warnings[:] = [w for w in warnings if not w.startswith("after_food_mask_not_detected")]
+        warnings.append(NOT_DETECTED_WARNING)
+        after_px, needs_confirmation = None, "all_eaten"
     else:
-        r = (after_px or 0.0) / before_px
+        if all_eaten_confirmed:
+            warnings.append("all_eaten_confirmation_ignored - food is still visible in the after photo")
+        r = after_px / before_px
         if r > ADDED_FOOD_TOLERANCE:
             warnings.append("after_area_larger_than_before (food added, moved, or misaligned) - verification needed")
         else:
@@ -319,11 +340,17 @@ def build_food_result(label: str, before_px, after_px, initial_g, serving_source
         "warnings": warnings,
         "analysis_method": method,
         "is_demo": is_demo,
+        # additive: an undetected after area waits for the person ('all_eaten') instead of becoming 100 %
+        "needs_user_confirmation": needs_confirmation,
+        "all_eaten_confirmed": confirmed_used,
     }
 
 
 def analyze(conn: sqlite3.Connection, upload_dir: Path, sid: str, method: str = "auto",
-            model_plugin: str = "none") -> dict[str, Any]:
+            model_plugin: str = "none", confirmed_all_eaten: list[int] | None = None) -> dict[str, Any]:
+    """confirmed_all_eaten: item positions (0-based, order of the items / result foods) the person confirmed as
+    completely eaten. Used only for a food with no food found in the after photo."""
+    confirmed = set(confirmed_all_eaten or [])
     _session_row(conn, sid)
     imgs = _image_rows(conn, sid)
     if "before" not in imgs or "after" not in imgs:
@@ -375,7 +402,7 @@ def analyze(conn: sqlite3.Connection, upload_dir: Path, sid: str, method: str = 
         if not items:
             image_warnings.append("no_items_and_no_detected_regions - label foods or draw regions")
     methods_used = set()
-    for it in items:
+    for pos, it in enumerate(items):
         warnings: list[str] = []
         assumptions: list[str] = []
         ref = None
@@ -398,6 +425,17 @@ def analyze(conn: sqlite3.Connection, upload_dir: Path, sid: str, method: str = 
                                             cvb.region_mask(before.shape, it["before_region"], s_b), plugin_masks[2], s_b)
                 if m is None:
                     warnings.append("model_found_no_mask_in_region - OpenCV baseline used for this food")
+                elif m.after_area_px is None:
+                    # model miss in the after photo: check the same region with OpenCV; use it only if it really
+                    # sees food left (a 0 px OpenCV result proves nothing either)
+                    model["used"] = True
+                    cv = cvb.measure_auto_region(before, after_aligned, it["before_region"], s_b)
+                    if (cv.before_area_px and cv.after_area_px is not None
+                            and cv.after_area_px > AFTER_NOT_DETECTED_SHARE * cv.before_area_px
+                            and "no_food_detected_in_before_region" not in cv.warnings):
+                        warnings.append("model_found_no_after_mask - OpenCV baseline still sees food left; its "
+                                        "estimate is used for this food")
+                        m = cv
                 else:
                     model["used"] = True
             if m is None:
@@ -415,7 +453,8 @@ def analyze(conn: sqlite3.Connection, upload_dir: Path, sid: str, method: str = 
                             "ratio withheld (record the amount manually)")
         b_px, a_px = (None, None) if liquid else (m.before_area_px, m.after_area_px)
         f = build_food_result(it["label"], b_px, a_px, it.get("initial_serving_grams"),
-                              it.get("serving_source"), ref, m.method, warnings, assumptions)
+                              it.get("serving_source"), ref, m.method, warnings, assumptions,
+                              all_eaten_confirmed=pos in confirmed)
         if liquid:
             f["before_mask_area_px"], f["after_mask_area_px"] = _round(m.before_area_px, 0), _round(m.after_area_px, 0)
             f["warnings"] = [w for w in f["warnings"] if not w.startswith("before_area_missing")]
@@ -425,6 +464,8 @@ def analyze(conn: sqlite3.Connection, upload_dir: Path, sid: str, method: str = 
         f["ai_label"] = it.get("ai_label")
         f["region_source"] = it.get("region_source") or ("detected_unlabeled" if it["label"].startswith("UNLABELED")
                                                           else ("manual_or_detected" if it.get("before_region") else "none"))
+        if liquid:
+            f["needs_user_confirmation"] = None  # liquids are withheld for their own reason
         f["before_area"], f["after_area"] = f["before_mask_area_px"], f["after_mask_area_px"]
         f["liquid_food"] = liquid
         if f["recognition_source"] == "demo":
@@ -483,6 +524,8 @@ def analyze(conn: sqlite3.Connection, upload_dir: Path, sid: str, method: str = 
         "foods": foods,
         "totals": totals,
         "totals_complete": totals_complete,
+        # additive: totals are a PARTIAL sum when these foods could not be counted (not computable or overlapping)
+        "totals_excluded_foods": [f["label"] for f in foods if f["kcal"] is None or not f["counted_in_totals"]],
         "disclaimer": "Technical PoC estimate from two 2D photos. Not a measurement of intake and not a clinical "
                       "dietary assessment.",
     }

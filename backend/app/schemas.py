@@ -214,6 +214,9 @@ class MealItemsRequest(BaseModel):
 
 class AnalyzeRequest(BaseModel):
     method: Literal["auto", "manual", "model"] = "auto"
+    # positions (0-based) of foods the person confirmed as completely eaten; used only where no food was found in
+    # the after photo (an undetected after area is never counted as 100 % eaten on its own)
+    confirmed_all_eaten: list[Annotated[int, Field(ge=0, le=99)]] = Field(default_factory=list, max_length=100)
 
 
 class NutritionRef(BaseModel):
