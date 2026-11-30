@@ -1,9 +1,11 @@
 """Pydantic request/response models (OpenAPI is served at /docs)."""
 from __future__ import annotations
 
-from typing import Any, Literal, Optional
+import math
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from typing import Annotated, Any, Literal, Optional
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class ErrorBody(BaseModel):
@@ -152,7 +154,29 @@ class Region(BaseModel):
         if value is not None:
             if len(value) < 3 or any(len(p) != 2 for p in value):
                 raise ValueError("polygon needs >= 3 [x, y] points")
+            if len(value) > MAX_POLYGON_POINTS:
+                raise ValueError(f"polygon has more than {MAX_POLYGON_POINTS} points")
         return value
+
+    @model_validator(mode="after")
+    def _shape(self):
+        """Independent review round 4: a bbox without w/h, a polygon without points, NaN / Infinity or 1e308 were
+        stored and later made analyze (and even GET of the session) fail with HTTP 500. Reject them here (422)."""
+        nums = [v for v in (self.x, self.y, self.w, self.h) if v is not None] + [c for p in self.points or [] for c in p]
+        if any(not math.isfinite(v) or abs(v) > MAX_COORD for v in nums):
+            raise ValueError(f"coordinates must be finite numbers within ±{MAX_COORD:g} px")
+        if self.type == "bbox":
+            if None in (self.x, self.y, self.w, self.h) or self.points is not None:
+                raise ValueError("bbox needs x, y, w, h (and no points)")
+            if self.w <= 0 or self.h <= 0:
+                raise ValueError("bbox w and h must be > 0")
+        elif self.points is None or any(v is not None for v in (self.x, self.y, self.w, self.h)):
+            raise ValueError("polygon needs points (and no x, y, w, h)")
+        return self
+
+
+MAX_COORD = 20000.0        # far beyond any phone / glasses photo (pixels)
+MAX_POLYGON_POINTS = 2000
 
 
 class MealItemIn(BaseModel):
@@ -164,6 +188,25 @@ class MealItemIn(BaseModel):
     serving_source: Optional[Literal["user", "demo_assumption"]] = None
     before_region: Optional[Region] = None
     after_region: Optional[Region] = None
+    # Task 2 (additive, optional): provenance of the confirmed label
+    recognition_source: Optional[Literal["on_device_vlm", "external_vlm", "manual", "demo"]] = None
+    ai_label: Optional[str] = Field(default=None, max_length=80, description="what the model proposed, if any")
+    region_source: Optional[str] = Field(default=None, max_length=60)
+    recognition_id: Optional[str] = Field(default=None, max_length=64)
+
+
+class RecognizeFoodsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source: Literal["on_device_vlm", "external_vlm", "auto"] = Field(
+        default="auto", description="on_device_vlm: the glasses send the LanguageModel reply (raw_text) or its error "
+        "(device_status); external_vlm/auto: the server calls FOOD_VISION_PROVIDER on the stored before photo")
+    raw_text: Optional[str] = Field(default=None, max_length=20000)
+    device_status: Optional[Literal["MODEL_UNAVAILABLE", "IMAGE_UNSUPPORTED", "PROMPT_ERROR", "TIMEOUT",
+                                    "INVALID_JSON", "REFUSED", "CAMERA_CANCELLED", "UNKNOWN"]] = None
+    latency_ms: Optional[int] = Field(default=None, ge=0, le=600000)
+    model: Optional[str] = Field(default=None, max_length=60)
+    fallback_external: bool = Field(default=True, description="on-device failure -> try the server provider")
 
 
 class MealItemsRequest(BaseModel):
@@ -172,6 +215,9 @@ class MealItemsRequest(BaseModel):
 
 class AnalyzeRequest(BaseModel):
     method: Literal["auto", "manual", "model"] = "auto"
+    # positions (0-based) of foods the person confirmed as completely eaten; used only where no food was found in
+    # the after photo (an undetected after area is never counted as 100 % eaten on its own)
+    confirmed_all_eaten: list[Annotated[int, Field(ge=0, le=99)]] = Field(default_factory=list, max_length=100)
 
 
 class NutritionRef(BaseModel):

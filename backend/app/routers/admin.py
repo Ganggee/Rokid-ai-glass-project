@@ -57,14 +57,17 @@ async function refreshSessions(){
 }
 async function newSession(){ const s = await api('/api/v1/meals/sessions', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'}); sid = s.session_id; await refreshSessions(); }
 async function delSession(){ if (sid && confirm('Delete session and photos?')) { await api('/api/v1/meals/' + sid, {method:'DELETE'}); sid = null; refreshSessions(); } }
+let lastMethod = 'auto', confirmed = [];  // positions the operator confirmed as completely eaten
 async function upload(){
   for (const [kind, id] of [['before','fb'],['after','fa']]) {
     const f = document.getElementById(id).files[0]; if (!f) continue;
     const fd = new FormData(); fd.append('file', f); await api(`/api/v1/meals/${sid}/photos/${kind}`, {method:'POST', body: fd});
   }
+  confirmed = [];  // a new photo needs a new look
   load(sid);
 }
 async function load(id){
+  if (id !== sid) confirmed = [];  // confirmations belong to one session
   sid = id; session = await api('/api/v1/meals/' + sid);
   items = session.items.map(i => ({label:i.label, nutrition_ref_id:i.nutrition_ref_id||'', initial_serving_grams:i.initial_serving_grams||'', serving_source:i.serving_source||'user', before_region:i.before_region, after_region:i.after_region}));
   if (!items.length) addItem(false);
@@ -103,6 +106,7 @@ for (const [k, id] of [['before','cb'],['after','ca']]) {
   const pt = e => { const b = c.getBoundingClientRect(); return [(e.clientX - b.left) * c.width / b.width, (e.clientY - b.top) * c.height / b.height]; };
   c.onmousedown = e => { if (imgs[k] && items[sel]) drag = {k, p: pt(e)}; };
   c.onmouseup = e => { if (!drag || drag.k !== k) return; const [x0,y0] = drag.p, [x1,y1] = pt(e); drag = null;
+    if (Math.abs(x1-x0) < 3 || Math.abs(y1-y0) < 3) return;  // a click without dragging is not a region (w=0 -> 422)
     items[sel][k + '_region'] = {type:'bbox', x:Math.min(x0,x1), y:Math.min(y0,y1), w:Math.abs(x1-x0), h:Math.abs(y1-y0)}; renderItems(); draw(); };
 }
 async function saveItems(){
@@ -111,13 +115,16 @@ async function saveItems(){
     if (i.before_region) o.before_region = i.before_region; if (i.after_region) o.after_region = i.after_region; return o; })};
   await api(`/api/v1/meals/${sid}/items`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)}); load(sid);
 }
-async function analyze(method){ show(await api(`/api/v1/meals/${sid}/analyze`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({method})})); }
-const v = x => x === null || x === undefined ? '<i>n/a</i>' : x;
+async function analyze(method){ if (method !== lastMethod) confirmed = []; lastMethod = method; show(await api(`/api/v1/meals/${sid}/analyze`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({method, confirmed_all_eaten: confirmed})})); }
+function confirmEaten(i){ if (!confirmed.includes(i)) confirmed.push(i); analyze(lastMethod); }
+const esc = x => String(x).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const v = x => x === null || x === undefined ? '<i>n/a</i>' : esc(x);
 function show(r){
   document.getElementById('result').innerHTML = `<div>${r.is_demo?'<span class="demo">DEMO</span> ':''}method <b>${r.analysis_method}</b> · confidence <b>${r.confidence}</b> · alignment ${r.alignment.status} (${r.alignment.method||''})</div>
-   ${r.warnings.map(w=>`<div class="warn">! ${w}</div>`).join('')}
+   ${r.warnings.map(w=>`<div class="warn">! ${esc(w)}</div>`).join('')}
    <table><tr><th>food</th><th>before px</th><th>after px</th><th>eaten ratio</th><th>initial g</th><th>eaten g</th><th>kcal</th><th>C/P/F g</th><th>notes</th></tr>
-   ${r.foods.map(f=>`<tr><td>${f.label}${f.is_demo?' <span class="demo">DEMO</span>':''}</td><td>${v(f.before_mask_area_px)}</td><td>${v(f.after_mask_area_px)}</td><td>${f.estimated_consumed_ratio===null?'<i>verify</i>':Math.round(f.estimated_consumed_ratio*100)+'%'}</td><td>${v(f.initial_serving_grams)}</td><td>${v(f.estimated_consumed_grams)}</td><td>${v(f.kcal)}</td><td>${v(f.carbs_g)}/${v(f.protein_g)}/${v(f.fat_g)}</td><td class="warn">${f.warnings.join('; ')}</td></tr>`).join('')}</table>
+   ${r.foods.map((f,i)=>`<tr><td>${esc(f.label)}${f.is_demo?' <span class="demo">DEMO</span>':''}</td><td>${v(f.before_mask_area_px)}</td><td>${v(f.after_mask_area_px)}</td><td>${f.estimated_consumed_ratio===null?'<i>verify</i>':Math.round(f.estimated_consumed_ratio*100)+'%'}${f.needs_user_confirmation==='all_eaten'?` <button onclick="confirmEaten(${i})">all eaten</button>`:''}</td><td>${v(f.initial_serving_grams)}</td><td>${v(f.estimated_consumed_grams)}</td><td>${v(f.kcal)}</td><td>${v(f.carbs_g)}/${v(f.protein_g)}/${v(f.fat_g)}</td><td class="warn">${esc(f.warnings.join('; '))}</td></tr>`).join('')}</table>
+   <div>totals: ${r.totals && r.totals.kcal !== null ? (r.totals_complete ? '' : '<b>PARTIAL</b> ') + esc(r.totals.kcal) + ' kcal' : '<i>n/a</i>'}${(r.totals_excluded_foods||[]).length ? ' (not counted: ' + esc(r.totals_excluded_foods.join(', ')) + ')' : ''}</div>
    <div><small>${r.disclaimer}</small></div>`;
   document.getElementById('raw').textContent = JSON.stringify(r, null, 2);
 }

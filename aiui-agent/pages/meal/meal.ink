@@ -1,7 +1,7 @@
 <script def>
 {
   "navigationBarTitleText": "Meal Analysis",
-  "description": "Before/after meal photos: start a meal, take a before photo, label detected food regions and optional serving grams, take an after photo, and show the estimated eaten share and, when grams are known, estimated nutrients. Results are estimates, not measurements."
+  "description": "Before/after meal photos: start a meal, take a before photo, get food-name candidates from the on-device multimodal model (or the server, or label manually), confirm or change them and optional serving grams, take an after photo, and show the estimated eaten share and, when grams are known, estimated nutrients. The header shows AI ON / AI OFF (manual) / SERVER offline. Results are estimates, not measurements."
 }
 </script>
 
@@ -10,15 +10,17 @@ import { describeError, isServerConfigured } from '../../lib/api-client.js';
 import { dateLabel, diaryClient } from '../../lib/diary-client.js';
 import { CONFIG } from '../../lib/config.js';
 import { capturePhoto } from '../../lib/device.js';
+import { onDeviceAvailability, photoDataUrl, recognizeOnDevice, serverImageDataUrl } from '../../lib/food-vision-client.js';
 import { strings } from '../../lib/i18n.js';
 import {
-  GRAM_OPTIONS, foodLine, forgetSession, mealClient, positionText, recallSession, rememberSession,
+  GRAM_OPTIONS, foodChoices, foodLine, foodRowText, forgetSession, mealClient, positionText, recallSession, rememberSession,
+  sourceTag, whyText, totalsText,
 } from '../../lib/meal-client.js';
 
 export default {
   data: {
     t: {},
-    view: 'start', // start | before | label | after | busy | result | logmeal | noserver
+    view: 'start', // start | before | foods | label | after | busy | result | logmeal | noserver
     sessionShort: '',
     regions: [],
     message: '',
@@ -28,24 +30,54 @@ export default {
     resultWarnings: [],
     isDemo: false,
     canAnalyze: false,
+    aiMode: 'CHECKING', // CHECKING | AI_ON_DEVICE | AI_ON_SERVER | AI_DEMO | AI_OFF | OFFLINE
+    aiText: '',
+    foods: [],
+    foodsTitle: '',
+    resultGuide: '',
+    needsCheck: false,
   },
 
   onLoad() {
     this.sid = null;
     this.busy = false;
     this.labelOptions = [];
-    this.setData({ t: strings() });
+    this.prompt = '';
+    this.recognition = null;
+    const t = strings();
+    this.setData({ t, aiText: t.aiChecking });
   },
 
-  onShow() {
-    if (!isServerConfigured()) { this.setData({ view: 'noserver' }); return; }
+  async onShow() {
+    if (!isServerConfigured()) { this.setData({ view: 'noserver', aiMode: 'AI_OFF', aiText: this.data.t.aiOff }); return; }
+    await this.refreshAi();
     if (this.sid) return;
     const sid = recallSession();
     if (sid) return this.resume(sid);
   },
 
+  // Header badge: never says "AI" unless a model will actually be asked. On-device availability() only says a
+  // model config exists; whether it reads images is learned from the first real image prompt (see recognizeBefore).
+  async refreshAi() {
+    const { t } = this.data;
+    const mode = CONFIG.FOOD_VISION_MODE || 'auto';
+    const cap = await mealClient.visionCapabilities();
+    if (!cap.ok) {
+      const offline = cap.error && (cap.error.kind === 'NETWORK' || cap.error.kind === 'TIMEOUT');
+      this.setData({ aiMode: offline ? 'OFFLINE' : 'AI_OFF', aiText: offline ? t.serverOffline : t.aiOff });
+      return;
+    }
+    this.prompt = cap.data.prompt || '';
+    this.serverAi = cap.data.external && cap.data.external.available ? (cap.data.external.is_demo ? 'AI_DEMO' : 'AI_ON_SERVER') : null;
+    this.deviceAi = mode === 'auto' && !this.deviceImageFailed ? (await onDeviceAvailability()) === 'available' : false;
+    let aiMode = 'AI_OFF';
+    if (mode !== 'off') aiMode = this.deviceAi ? 'AI_ON_DEVICE' : (this.serverAi || 'AI_OFF');
+    const text = { AI_ON_DEVICE: t.aiOnDevice, AI_ON_SERVER: t.aiOnServer, AI_DEMO: t.aiDemo, AI_OFF: t.aiOff }[aiMode];
+    this.setData({ aiMode, aiText: text });
+  },
+
   onKeyUp(event) {
-    if (event && event.code === 'Backspace' && this.data.view === 'label') {
+    if (event && event.code === 'Backspace' && (this.data.view === 'label' || this.data.view === 'foods')) {
       if (event.preventDefault) event.preventDefault();
       this.setData({ view: 'before' });
     }
@@ -62,6 +94,7 @@ export default {
     if (!r.ok) { this.setData({ view: 'start', busyText: '', message: describeError(r, t) }); return; }
     this.sid = r.data.session_id;
     rememberSession(this.sid);
+    this.confirmedAllEaten = [];
     this.setData({ view: 'before', busyText: '', sessionShort: this.sid.slice(0, 6), regions: [], resultLines: [] });
   },
 
@@ -87,6 +120,7 @@ export default {
   restart() {
     forgetSession();
     this.sid = null;
+    this.confirmedAllEaten = [];
     this.setData({ view: 'start', message: '', regions: [], resultLines: [], resultWarnings: [], canAnalyze: false });
   },
 
@@ -109,16 +143,127 @@ export default {
       return;
     }
     this.setData({ view: 'busy', busyText: t.uploading, message: '' });
-    const r = await mealClient.uploadPhoto(this.sid, kind, photo);
-    this.busy = false;
-    if (!r.ok) { this.setData({ view: backView, busyText: '', message: describeError(r, t) }); return; }
+    const wantAi = kind === 'before' && this.data.aiMode !== 'AI_OFF' && (CONFIG.FOOD_VISION_MODE || 'auto') !== 'off';
+    const r = await mealClient.uploadPhoto(this.sid, kind, photo, { visionImage: wantAi && this.deviceAi });
+    if (!r.ok) { this.busy = false; this.setData({ view: backView, busyText: '', message: describeError(r, t) }); return; }
     if (kind === 'before') {
       this.buildRegions(r.data.detected_regions || [], r.data.label_options || []);
-      this.setData({ view: 'label', busyText: '' });
+      if (wantAi) await this.recognizeBefore(photo, r.data);
+      else this.setData({ view: 'label', busyText: '' });
+      this.busy = false;
       return;
     }
+    this.busy = false;
     this.setData({ view: 'after', busyText: '', canAnalyze: true });
     return this.analyze();
+  },
+
+  // ---------------------------------------------------------------- AI food candidates (Task 2)
+  // on-device LanguageModel (image prompt) -> server provider -> manual labels. Nothing is saved until "Confirm".
+  async recognizeBefore(photo, upload) {
+    const { t } = this.data;
+    this.setData({ view: 'busy', busyText: t.recognizing });
+    let body = { source: 'auto' };
+    if (this.deviceAi) {
+      const dataUrl = serverImageDataUrl(upload.vision_image) || photoDataUrl(photo);
+      const res = await recognizeOnDevice({ dataUrl, prompt: this.prompt, timeoutMs: CONFIG.FOOD_VISION_TIMEOUT_MS });
+      if (res.status === 'MODEL_UNAVAILABLE' || res.status === 'IMAGE_UNSUPPORTED') this.deviceImageFailed = true;
+      body = res.rawText
+        ? { source: 'on_device_vlm', raw_text: res.rawText, latency_ms: res.latencyMs }
+        : { source: 'on_device_vlm', device_status: res.status, latency_ms: res.latencyMs };
+    }
+    const r = await mealClient.recognizeFoods(this.sid, body);
+    if (!r.ok) {
+      this.setData({ view: 'label', busyText: '', message: t.aiFailed + ' (' + describeError(r, t) + ') - ' + t.aiOff });
+      return;
+    }
+    const rec = r.data;
+    this.recognition = rec;
+    if (this.deviceImageFailed) await this.refreshAi();
+    if (!rec.foods.length) {
+      const why = rec.status === 'no_food' ? t.aiNoFood : t.aiFailed + ' (' + rec.status + ')';
+      this.setData({ view: 'label', busyText: '', message: why + ' - ' + t.aiOff });
+      return;
+    }
+    const foods = rec.foods.map((f) => {
+      const row = { tempId: f.temp_id, choices: foodChoices(f), choiceIndex: 0, excluded: false, gramsIndex: 0,
+        position: f.location_hint, hasRegion: Boolean(f.region), region: f.region, regionSource: f.region_source,
+        aiLabel: f.label_ko, warn: (f.warnings || []).length > 0, evidence: f.evidence || '' };
+      row.text = foodRowText(row, t, CONFIG.UI_LANG);
+      row.toggleText = t.exclude;
+      return row;
+    });
+    const privacy = (rec.warnings || []).some((w) => String(w).indexOf('privacy') === 0);
+    this.setData({ view: 'foods', busyText: '', foods, foodsTitle: rec.is_demo ? t.foodsTitleDemo : t.foodsTitle,
+      message: privacy ? t.privacyWarn : '' });
+  },
+
+  _updateFood(i, patch) {
+    const foods = this.data.foods.slice();
+    const row = Object.assign({}, foods[i], patch);
+    row.text = foodRowText(row, this.data.t, CONFIG.UI_LANG);
+    row.toggleText = row.excluded ? this.data.t.include : this.data.t.exclude;
+    foods[i] = row;
+    this.setData({ foods });
+  },
+
+  changeFood(event) {
+    const i = this._idx(event);
+    const row = this.data.foods[i];
+    if (!row || row.excluded) return;
+    this._updateFood(i, { choiceIndex: (row.choiceIndex + 1) % row.choices.length });
+  },
+
+  toggleFood(event) {
+    const i = this._idx(event);
+    if (!this.data.foods[i]) return;
+    this._updateFood(i, { excluded: !this.data.foods[i].excluded });
+  },
+
+  cycleFoodGrams(event) {
+    const i = this._idx(event);
+    const row = this.data.foods[i];
+    if (!row || row.excluded) return;
+    this._updateFood(i, { gramsIndex: (row.gramsIndex + 1) % GRAM_OPTIONS.length });
+  },
+
+  async confirmFoods() {
+    const { t } = this.data;
+    if (this.busy) return;
+    const rec = this.recognition || {};
+    const items = this.data.foods.filter((f) => !f.excluded).map((f) => {
+      const c = f.choices[f.choiceIndex];
+      const item = { label: c.name, recognition_source: rec.recognition_source, ai_label: f.aiLabel,
+        region_source: f.regionSource, recognition_id: rec.recognition_id };
+      if (c.refId) item.nutrition_ref_id = c.refId;
+      if (f.region) item.before_region = f.region;
+      const g = GRAM_OPTIONS[f.gramsIndex];
+      if (g) { item.initial_serving_grams = g; item.serving_source = 'user'; }
+      return item;
+    });
+    if (!items.length) { this.setData({ message: t.keepOne }); return; }
+    this.busy = true;
+    this.setData({ view: 'busy', busyText: t.saving });
+    const r = await mealClient.setItems(this.sid, items);
+    this.busy = false;
+    if (!r.ok) { this.setData({ view: 'foods', busyText: '', message: describeError(r, t) }); return; }
+    this.setData({ view: 'after', busyText: '', message: '' });
+  },
+
+  manualLabels() {
+    this.setData({ view: 'label', message: this.data.t.aiOff });
+  },
+
+  retakeBefore() {
+    if (this.busy) return;
+    this.recognition = null;
+    this.setData({ view: 'before', foods: [], message: '' });
+  },
+
+  retakeAfter() {
+    if (this.busy) return;
+    this.confirmedAllEaten = [];  // a new after photo needs a new look
+    this.setData({ view: 'after', resultGuide: '', message: '' });
   },
 
   // ---------------------------------------------------------------- labelling
@@ -196,10 +341,19 @@ export default {
     if (this.busy || !this.sid) return;
     this.busy = true;
     this.setData({ view: 'busy', busyText: t.analyzing });
-    const r = await mealClient.analyze(this.sid, 'auto');
+    const r = await mealClient.analyze(this.sid, 'auto', this.confirmedAllEaten || []);
     this.busy = false;
     if (!r.ok) { this.setData({ view: 'after', busyText: '', canAnalyze: true, message: describeError(r, t) }); return; }
     this.showResult(r.data);
+  },
+
+  // the after photo showed no food for this item: only the wearer can say it was all eaten (then it is 100 %)
+  confirmAllEaten(event) {
+    const i = this._idx(event);
+    const row = (this.data.resultLines || [])[i];
+    if (!row || !row.confirmable || this.busy) return;
+    this.confirmedAllEaten = (this.confirmedAllEaten || []).concat([i]);
+    return this.analyze();
   },
 
   // ---------------------------------------------------------------- log the analysed meal in the diary
@@ -227,13 +381,17 @@ export default {
 
   showResult(res) {
     const { t } = this.data;
-    const lines = (res.foods || []).slice(0, 6).map((f, i) => ({ id: String(i), line: foodLine(f, t) }));
+    const lines = (res.foods || []).slice(0, 6).map((f, i) => ({ id: String(i), line: sourceTag(f, t) + foodLine(f, t) + whyText(f, t),
+      confirmable: f.needs_user_confirmation === 'all_eaten' }));
+    const all = (res.foods || []).reduce((acc, f) => acc.concat(f.warnings || []), (res.warnings || []).slice());
+    const misaligned = all.some((w) => /^(alignment_failed|camera_distance_changed|after_area_larger_than_before)/.test(String(w)));
     let summary = t.estimate + ' · ' + res.confidence;
-    if (res.totals && res.totals.kcal !== null && res.totals.kcal !== undefined) {
-      summary += ' · ' + Math.round(res.totals.kcal) + 'kcal' + (res.totals_complete ? '' : '+?');
-    }
+    const tot = totalsText(res, t);
+    if (tot) summary += ' · ' + tot;
     const warnings = (res.warnings || []).slice(0, 3).map((w, i) => ({ id: String(i), line: '! ' + String(w).slice(0, 60) }));
-    this.setData({ view: 'result', busyText: '', resultLines: lines, resultSummary: summary, resultWarnings: warnings, isDemo: Boolean(res.is_demo) });
+    this.setData({ view: 'result', busyText: '', resultLines: lines, resultSummary: summary, resultWarnings: warnings, isDemo: Boolean(res.is_demo),
+      needsCheck: lines.some((l) => l.confirmable),
+      resultGuide: misaligned ? t.retakeGuide : '' });
   },
 };
 </script>
@@ -242,7 +400,7 @@ export default {
   <view class="screen">
     <view class="top">
       <text class="title">{{t.meal}}</text>
-      <text class="mode">{{sessionShort}}</text>
+      <text class="mode">{{aiText}} {{sessionShort}}</text>
     </view>
 
     <view class="body" ink:if="{{view === 'start'}}">
@@ -256,6 +414,25 @@ export default {
       <view class="actions">
         <button class="act primary" bindtap="captureBefore">{{t.before}}</button>
         <button class="act" bindtap="restart">{{t.restart}}</button>
+      </view>
+    </view>
+
+    <view class="body" ink:elif="{{view === 'foods'}}">
+      <text class="label">{{foodsTitle}}</text>
+      <scroll-view class="list" scroll-y="true">
+        <view ink:for="{{foods}}" class="region">
+          <text class="line">{{item.text}}</text>
+          <view class="actions">
+            <button class="act small" data-index="{{index}}" bindtap="changeFood">{{t.change}}</button>
+            <button class="act small" data-index="{{index}}" bindtap="toggleFood">{{item.toggleText}}</button>
+            <button class="act small" data-index="{{index}}" bindtap="cycleFoodGrams">{{t.grams}}</button>
+          </view>
+        </view>
+      </scroll-view>
+      <view class="actions">
+        <button class="act primary" bindtap="confirmFoods">{{t.saveItems}}</button>
+        <button class="act" bindtap="retakeBefore">{{t.retake}}</button>
+        <button class="act" bindtap="manualLabels">{{t.manualLabel}}</button>
       </view>
     </view>
 
@@ -290,10 +467,15 @@ export default {
       <text class="meta">{{resultSummary}}</text>
       <text class="badge" ink:if="{{isDemo}}">{{t.demo}}</text>
       <scroll-view class="list" scroll-y="true">
-        <text ink:for="{{resultLines}}" class="line">{{item.line}}</text>
+        <view ink:for="{{resultLines}}" class="region">
+          <text class="line">{{item.line}}</text>
+          <button class="act small" ink:if="{{item.confirmable}}" data-index="{{index}}" bindtap="confirmAllEaten">{{t.confirmAllEaten}}</button>
+        </view>
         <text ink:for="{{resultWarnings}}" class="warn">{{item.line}}</text>
       </scroll-view>
+      <text class="warn" ink:if="{{resultGuide}}">{{resultGuide}}</text>
       <view class="actions">
+        <button class="act" ink:if="{{resultGuide || needsCheck}}" bindtap="retakeAfter">{{t.retakeAfter}}</button>
         <button class="act primary" bindtap="chooseLogMeal">{{t.logMeal}}</button>
         <button class="act" bindtap="analyze">{{t.analyze}}</button>
         <button class="act" bindtap="restart">{{t.newMeal}}</button>

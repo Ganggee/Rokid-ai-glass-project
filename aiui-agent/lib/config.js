@@ -17,4 +17,8 @@ export const CONFIG = {
   REQUEST_TIMEOUT_MS: 15000,
   UPLOAD_TIMEOUT_MS: 45000,
   UPLOAD_MODE: 'auto', // 'auto' | 'multipart' | 'base64'
+  // Task 2: food-name candidates. 'auto' = on-device LanguageModel first, then the server provider (if the
+  // server has FOOD_VISION_PROVIDER set), then manual labels. 'server' skips the on-device model; 'off' = manual.
+  FOOD_VISION_MODE: 'auto', // 'auto' | 'server' | 'off'
+  FOOD_VISION_TIMEOUT_MS: 30000,
 };

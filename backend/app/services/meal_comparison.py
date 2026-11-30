@@ -21,11 +21,104 @@ from .. import errors
 from ..db import utcnow, write_transaction
 from ..errors import ApiError
 from ..vision import baseline_opencv as cvb
+from ..vision import optional_food_model as ofm
 from ..vision.optional_food_model import plugin_status
 from . import nutrition_lookup
 from .image_io import IncomingImage
 
 ADDED_FOOD_TOLERANCE = 1.15
+LIQUID_CATEGORIES = ("국·탕류", "찌개류", "죽류")
+LIQUID_SUFFIXES = ("국", "탕", "찌개", "전골", "수프", "스프", "죽")
+
+
+def is_liquid(label: str, ref: dict | None) -> bool:
+    """Soup/stew/porridge: the surface area seen from above barely changes until the bowl is nearly empty."""
+    if ref is not None and (ref.get("category") or "") in LIQUID_CATEGORIES:
+        return True
+    return label.strip().endswith(LIQUID_SUFFIXES)
+
+
+def unknown_reason(f: dict) -> str | None:
+    """One machine-readable reason why the HUD shows 'n/a' (first missing step wins)."""
+    if f["estimated_consumed_ratio"] is None:
+        if f.get("liquid_food"):
+            return "liquid_food_area_not_reliable"
+        for w in f["warnings"]:
+            for key in ("after_food_mask_not_detected", "no_region_for_item", "before_area_missing",
+                        "no_food_detected_in_before_region",
+                        "after_area_larger_than_before", "alignment_failed"):
+                if w.startswith(key):
+                    return key
+        return "comparison_not_trustworthy"
+    if f["estimated_consumed_grams"] is None:
+        return "initial_serving_grams_unknown"
+    if f["kcal"] is None:
+        return "no_verified_nutrition_reference"
+    return None
+
+
+def _bbox_of_region(r: dict | None) -> dict | None:
+    if not r:
+        return None
+    if r.get("type") == "bbox":
+        return r
+    pts = r.get("points") or []
+    if not pts:
+        return None
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    return {"x": min(xs), "y": min(ys), "w": max(xs) - min(xs), "h": max(ys) - min(ys)}
+
+
+def _iou(a: dict, b: dict) -> float:
+    ix = max(0.0, min(a["x"] + a["w"], b["x"] + b["w"]) - max(a["x"], b["x"]))
+    iy = max(0.0, min(a["y"] + a["h"], b["y"] + b["h"]) - max(a["y"], b["y"]))
+    inter = ix * iy
+    union = a["w"] * a["h"] + b["w"] * b["h"] - inter
+    return inter / union if union > 0 else 0.0
+
+
+def _shape_points(r: dict) -> list[list[float]] | None:
+    if r.get("type") == "bbox":
+        x, y, w, h = r["x"], r["y"], r["w"], r["h"]
+        return [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]
+    pts = r.get("points") or []
+    return pts if len(pts) >= 3 else None
+
+
+def region_shared_fraction(ra: dict | None, rb: dict | None) -> float:
+    """Share of the SMALLER region inside the other, using the drawn shapes (rectangle or polygon), not their
+    bounding boxes. Independent re-review: two triangles splitting one box, or an L-shape beside a box, have
+    overlapping bounding boxes but share no food, and were wrongly excluded from the totals."""
+    a, b = (_shape_points(ra) if ra else None), (_shape_points(rb) if rb else None)
+    if not a or not b:
+        return 0.0
+    import cv2
+    import numpy as np
+
+    def area(poly):
+        q = np.array(poly, dtype=np.float64)
+        return abs(float(np.dot(q[:, 0], np.roll(q[:, 1], 1)) - np.dot(q[:, 1], np.roll(q[:, 0], 1)))) / 2
+
+    if area(a) > area(b):
+        a, b = b, a  # the canvas covers the SMALLER region: every pixel of the intersection lies inside it (round 4:
+    #               a 12 px region inside a 4000 px one was downscaled to ~3 px and scored exactly 0.25)
+    pts = np.array(a, dtype=np.float64)
+    x0, y0 = np.floor(pts.min(axis=0)).astype(int)
+    x1, y1 = np.ceil(pts.max(axis=0)).astype(int)
+    scale = 256.0 / max(1, x1 - x0, y1 - y0)  # the smaller region is drawn ~256 px wide, whatever its real size
+    shape = (int((y1 - y0) * scale) + 2, int((x1 - x0) * scale) + 2)
+
+    def mask(poly):
+        m = np.zeros(shape, np.uint8)
+        q = np.round((np.array(poly, dtype=np.float64) - [x0, y0]) * scale).astype(np.int32)
+        cv2.fillPoly(m, [q], 1)
+        return m
+
+    ma, mb = mask(a), mask(b)  # b is clipped to the canvas by fillPoly
+    small = int(ma.sum())
+    # edge pixels are shared by touching shapes; erode the intersection by one pixel so touching != overlapping
+    inter = cv2.erode((ma & mb), np.ones((3, 3), np.uint8)).sum()
+    return float(inter) / small if small > 0 else 0.0
 
 
 # ------------------------------------------------------------------ sessions
@@ -147,10 +240,14 @@ def set_items(conn: sqlite3.Connection, sid: str, items: list[dict[str, Any]]) -
             source = it.get("serving_source") or ("user" if it.get("initial_serving_grams") else None)
             conn.execute(
                 """INSERT INTO meal_items(id, session_id, position, label, nutrition_ref_id, initial_serving_grams,
-                   serving_source, before_region, after_region, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                   serving_source, before_region, after_region, created_at, recognition_source, ai_label,
+                   region_source, recognition_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (uuid.uuid4().hex, sid, pos, it["label"].strip(), ref_id, it.get("initial_serving_grams"), source,
                  json.dumps(it["before_region"]) if it.get("before_region") else None,
-                 json.dumps(it["after_region"]) if it.get("after_region") else None, now),
+                 json.dumps(it["after_region"]) if it.get("after_region") else None, now,
+                 it.get("recognition_source") or "manual", it.get("ai_label"),
+                 it.get("region_source") or ("manual_or_detected" if it.get("before_region") else None),
+                 it.get("recognition_id")),
             )
         conn.execute("UPDATE meal_sessions SET updated_at = ? WHERE id = ?", (now, sid))
     return _items(conn, sid)
@@ -169,15 +266,35 @@ def _round(v, n=1):
     return None if v is None else round(float(v), n)
 
 
+# After-photo food area at or below this share of the before area counts as "no food found after": that can be a
+# clean plate OR a segmentation miss, so it is never turned into 100 % eaten without the person's confirmation.
+AFTER_NOT_DETECTED_SHARE = 0.01
+NOT_DETECTED_WARNING = ("after_food_mask_not_detected - not counted as eaten: confirm 'all eaten' or retake the "
+                        "after photo")
+
+
 def build_food_result(label: str, before_px, after_px, initial_g, serving_source, ref, method: str,
-                      warnings: list[str], assumptions: list[str]) -> dict[str, Any]:
+                      warnings: list[str], assumptions: list[str], all_eaten_confirmed: bool = False) -> dict[str, Any]:
     remaining = consumed = None
+    needs_confirmation = None
+    confirmed_used = False
+    not_detected = after_px is None or (before_px is not None and before_px > 0
+                                        and after_px <= AFTER_NOT_DETECTED_SHARE * before_px)
     if before_px is None or before_px <= 0:
         warnings.append("before_area_missing")
     elif "no_food_detected_in_before_region" in warnings:
         pass
+    elif not_detected and all_eaten_confirmed:
+        remaining, consumed, confirmed_used = 0.0, 1.0, True
+        assumptions.append("no food found in the after photo and the person confirmed it was all eaten")
+    elif not_detected:
+        warnings[:] = [w for w in warnings if not w.startswith("after_food_mask_not_detected")]
+        warnings.append(NOT_DETECTED_WARNING)
+        after_px, needs_confirmation = None, "all_eaten"
     else:
-        r = (after_px or 0.0) / before_px
+        if all_eaten_confirmed:
+            warnings.append("all_eaten_confirmation_ignored - food is still visible in the after photo")
+        r = after_px / before_px
         if r > ADDED_FOOD_TOLERANCE:
             warnings.append("after_area_larger_than_before (food added, moved, or misaligned) - verification needed")
         else:
@@ -223,11 +340,17 @@ def build_food_result(label: str, before_px, after_px, initial_g, serving_source
         "warnings": warnings,
         "analysis_method": method,
         "is_demo": is_demo,
+        # additive: an undetected after area waits for the person ('all_eaten') instead of becoming 100 %
+        "needs_user_confirmation": needs_confirmation,
+        "all_eaten_confirmed": confirmed_used,
     }
 
 
 def analyze(conn: sqlite3.Connection, upload_dir: Path, sid: str, method: str = "auto",
-            model_plugin: str = "none") -> dict[str, Any]:
+            model_plugin: str = "none", confirmed_all_eaten: list[int] | None = None) -> dict[str, Any]:
+    """confirmed_all_eaten: item positions (0-based, order of the items / result foods) the person confirmed as
+    completely eaten. Used only for a food with no food found in the after photo."""
+    confirmed = set(confirmed_all_eaten or [])
     _session_row(conn, sid)
     imgs = _image_rows(conn, sid)
     if "before" not in imgs or "after" not in imgs:
@@ -253,10 +376,21 @@ def analyze(conn: sqlite3.Connection, upload_dir: Path, sid: str, method: str = 
             image_warnings.append(f"{name}_photo_blurry")
 
     model = plugin_status(model_plugin)
+    model["requested"], model["used"], model["fallback_reason"] = method == "model", False, None
     method_note = None
+    plugin_masks = None
     if method == "model" and not model["available"]:
         method_note = f"model plugin unavailable ({model['reason']}); fell back to OpenCV baseline"
+        model["fallback_reason"] = model["reason"]
         image_warnings.append(method_note)
+    elif method == "model":
+        # pre-merge review MEAL-02: the plugin really segments both photos; any failure -> OpenCV, stated
+        try:
+            plug = ofm.get_plugin(model_plugin)
+            plugin_masks = (plug.masks(before), plug.masks(after_aligned), plug.name)
+        except Exception as exc:  # noqa: BLE001 - heavy optional model must never break the analysis
+            model["fallback_reason"] = f"plugin failed: {type(exc).__name__}: {str(exc)[:80]}"
+            image_warnings.append(f"model plugin failed ({type(exc).__name__}); fell back to OpenCV baseline")
 
     items = _items(conn, sid)
     foods = []
@@ -268,7 +402,7 @@ def analyze(conn: sqlite3.Connection, upload_dir: Path, sid: str, method: str = 
         if not items:
             image_warnings.append("no_items_and_no_detected_regions - label foods or draw regions")
     methods_used = set()
-    for it in items:
+    for pos, it in enumerate(items):
         warnings: list[str] = []
         assumptions: list[str] = []
         ref = None
@@ -285,7 +419,27 @@ def analyze(conn: sqlite3.Connection, upload_dir: Path, sid: str, method: str = 
         if it.get("before_region") and it.get("after_region") and method in ("auto", "manual", "model"):
             m = cvb.measure_manual(it["before_region"], it["after_region"], alignment)
         elif it.get("before_region") and method != "manual":
-            m = cvb.measure_auto_region(before, after_aligned, it["before_region"], s_b)
+            m = None
+            if plugin_masks is not None:
+                m = ofm.measure_with_plugin(plugin_masks[0], plugin_masks[1],
+                                            cvb.region_mask(before.shape, it["before_region"], s_b), plugin_masks[2], s_b)
+                if m is None:
+                    warnings.append("model_found_no_mask_in_region - OpenCV baseline used for this food")
+                elif m.after_area_px is None or m.after_area_px <= AFTER_NOT_DETECTED_SHARE * (m.before_area_px or 0):
+                    # model miss in the after photo: check the same region with OpenCV; use it only if it really
+                    # sees food left (a 0 px OpenCV result proves nothing either)
+                    model["used"] = True
+                    cv = cvb.measure_auto_region(before, after_aligned, it["before_region"], s_b)
+                    if (cv.before_area_px and cv.after_area_px is not None
+                            and cv.after_area_px > AFTER_NOT_DETECTED_SHARE * cv.before_area_px
+                            and "no_food_detected_in_before_region" not in cv.warnings):
+                        warnings.append("model_found_no_after_mask - OpenCV baseline still sees food left; its "
+                                        "estimate is used for this food")
+                        m = cv
+                else:
+                    model["used"] = True
+            if m is None:
+                m = cvb.measure_auto_region(before, after_aligned, it["before_region"], s_b)
         else:
             m = cvb.RegionMeasurement(None, None, "none",
                                       ["no_region_for_item - draw the food region (manual) or use a detected region"])
@@ -293,15 +447,62 @@ def analyze(conn: sqlite3.Connection, upload_dir: Path, sid: str, method: str = 
         warnings.extend(m.warnings)
         if alignment.status != "ok" and m.method == "auto_mask_in_region":
             warnings.append("alignment_failed_same_region_compared_unaligned")
-        foods.append(build_food_result(it["label"], m.before_area_px, m.after_area_px, it.get("initial_serving_grams"),
-                                       it.get("serving_source"), ref, m.method, warnings, assumptions))
+        liquid = is_liquid(it["label"], ref)
+        if liquid:
+            warnings.append("liquid_food_area_not_reliable - the surface seen from above barely shrinks; "
+                            "ratio withheld (record the amount manually)")
+        b_px, a_px = (None, None) if liquid else (m.before_area_px, m.after_area_px)
+        f = build_food_result(it["label"], b_px, a_px, it.get("initial_serving_grams"),
+                              it.get("serving_source"), ref, m.method, warnings, assumptions,
+                              all_eaten_confirmed=pos in confirmed)
+        if liquid:
+            f["before_mask_area_px"], f["after_mask_area_px"] = _round(m.before_area_px, 0), _round(m.after_area_px, 0)
+            f["warnings"] = [w for w in f["warnings"] if not w.startswith("before_area_missing")]
+        # Task 2: evidence fields (additive)
+        f["food_name"] = it["label"]
+        f["recognition_source"] = it.get("recognition_source") or ("none" if it["label"].startswith("UNLABELED") else "manual")
+        f["ai_label"] = it.get("ai_label")
+        f["region_source"] = it.get("region_source") or ("detected_unlabeled" if it["label"].startswith("UNLABELED")
+                                                          else ("manual_or_detected" if it.get("before_region") else "none"))
+        if liquid:
+            f["needs_user_confirmation"] = None  # liquids are withheld for their own reason
+        f["before_area"], f["after_area"] = f["before_mask_area_px"], f["after_mask_area_px"]
+        f["liquid_food"] = liquid
+        if f["recognition_source"] == "demo":
+            f["is_demo"] = True  # label came from the fixed DEMO reply
+        f["_box"] = it.get("before_region") or None
+        foods.append(f)
+
+    overlapping: set[int] = set()
+    for i, a in enumerate(foods):  # never merge two foods that share an area: warn and keep both (Task 2 P0-B)
+        for j in range(i + 1, len(foods)):
+            b = foods[j]
+            if a["_box"] and b["_box"] and region_shared_fraction(a["_box"], b["_box"]) > 0.25:
+                a["warnings"].append(f"region_overlaps_with:{b['label']} - counted separately, verify regions")
+                b["warnings"].append(f"region_overlaps_with:{a['label']} - counted separately, verify regions")
+                overlapping |= {i, j}
+    for i, f in enumerate(foods):
+        f.pop("_box", None)
+        f["unknown_reason"] = unknown_reason(f)
+        # pre-merge review MEAL-03: a shared area must not be summed twice -> both left out of totals until fixed
+        f["counted_in_totals"] = i not in overlapping
+        src = f.get("recognition_source")
+        f["recognition_status"] = ("unlabeled" if f["label"].startswith("UNLABELED") else
+                                   "ai_suggested_confirmed" if src in ("on_device_vlm", "external_vlm") else
+                                   "demo_suggested_confirmed" if src == "demo" else "manual_label")
+        f["intake_status"] = ("not_computable" if f["estimated_consumed_ratio"] is None else
+                              "estimated_with_nutrients" if f["kcal"] is not None else
+                              "estimated_grams_only" if f["estimated_consumed_grams"] is not None else "ratio_only")
+    if overlapping:
+        image_warnings.append("overlapping_regions_excluded_from_totals: "
+                              + ", ".join(sorted({foods[i]["label"] for i in overlapping})) + " - fix the regions")
 
     def total(key):
-        vals = [f[key] for f in foods if f[key] is not None]
+        vals = [f[key] for f in foods if f[key] is not None and f["counted_in_totals"]]
         return round(sum(vals), 1) if vals else None
 
     totals = {k: total(k) for k in ("estimated_consumed_grams", "kcal", "carbs_g", "protein_g", "fat_g")}
-    totals_complete = bool(foods) and all(f["kcal"] is not None for f in foods)
+    totals_complete = bool(foods) and all(f["kcal"] is not None and f["counted_in_totals"] for f in foods)
     confidence = "low"
     if alignment.status == "ok" and alignment.inlier_ratio >= 0.4 and not image_warnings \
             and all(not f["warnings"] for f in foods):
@@ -323,6 +524,8 @@ def analyze(conn: sqlite3.Connection, upload_dir: Path, sid: str, method: str = 
         "foods": foods,
         "totals": totals,
         "totals_complete": totals_complete,
+        # additive: totals are a PARTIAL sum when these foods could not be counted (not computable or overlapping)
+        "totals_excluded_foods": [f["label"] for f in foods if f["kcal"] is None or not f["counted_in_totals"]],
         "disclaimer": "Technical PoC estimate from two 2D photos. Not a measurement of intake and not a clinical "
                       "dietary assessment.",
     }

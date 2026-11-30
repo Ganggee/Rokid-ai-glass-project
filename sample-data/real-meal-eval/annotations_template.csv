@@ -1,0 +1,4 @@
+set_id,before_file,after_file,consent,food_label,initial_serving_grams,consumed_grams_weighed,eaten_ratio_reference,notes
+S01,S01_before.jpg,S01_after.jpg,yes,쌀밥,210,130,,scale: plate weighed before/after
+S01,S01_before.jpg,S01_after.jpg,yes,배추김치,,,0.5,judged by eye
+S02,S02_before.jpg,S02_after.jpg,no,미역국,,,,consent not given -> skipped

@@ -61,6 +61,10 @@ AIUI 검사는 공식 저장소의 `bench/src/validator.js`(정적 규칙)와 `b
   실기기 확인 절차: [docs/task1-device-checklist.md](docs/task1-device-checklist.md) · 보안: [docs/task1-security.md](docs/task1-security.md).
 
 ## 과업 2: 추정 정책
+- **Task 2 고도화** (브랜치 `feature/task2-multimodal-meal-vision`): 식전 사진 1장 → 기기 `LanguageModel`(1순위) 또는 서버 공급자(선택)에게
+  음식 **이름** 후보만 요청 → HUD에서 확인·수정 → 기존 정렬·면적비 계산. 상단에 AI ON / AI OFF(수동) / SERVER 오프라인 표시.
+  실제 모델의 음식 인식은 **NOT VERIFIED**(테스트는 고정 응답). 구조: [docs/task2-vision-architecture.md](docs/task2-vision-architecture.md) ·
+  실기기 절차: [docs/task2-real-device-test.md](docs/task2-real-device-test.md) · 결과: [docs/task2-results.md](docs/task2-results.md).
 - 섭취 비율은 2D 면적 기반 **추정치**. g는 초기 제공량이 있을 때만, 영양소는 g와 100g당 값이 있을 때만 계산. 없으면 `null` + 사유.
 - 합성/가정 값은 `is_demo` / `DEMO`. 영양 기본값(`sample-data/nutrition_demo.csv`)은 **DEMO_MOCK**(식약처 값 아님).
 - Baseline 0(수동 영역) → Baseline 1(OpenCV 자동 정렬·마스크) → 선택 모델 플러그인(SAM 2, 미설치 시 폴백).

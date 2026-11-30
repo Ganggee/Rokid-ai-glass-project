@@ -204,13 +204,25 @@ def from_session(conn: sqlite3.Connection, session_id: str, *, meal_type: str, l
             "kcal_per_100g": ref["kcal_per_100g"] if ref else None, "carbs_g_per_100g": ref["carbs_g_per_100g"] if ref else None,
             "protein_g_per_100g": ref["protein_g_per_100g"] if ref else None, "fat_g_per_100g": ref["fat_g_per_100g"] if ref else None,
             "kcal": f.get("kcal"), "carbs_g": f.get("carbs_g"), "protein_g": f.get("protein_g"), "fat_g": f.get("fat_g"),
-            "null_reason": None if f.get("kcal") is not None else "analysis_without_grams_or_reference",
+            "null_reason": None if f.get("kcal") is not None else (
+                "after_food_mask_not_detected" if f.get("unknown_reason") == "after_food_mask_not_detected"
+                else "analysis_without_grams_or_reference"),
             "is_estimate": True,
         })
     with write_transaction(conn):
         existing = conn.execute("SELECT id FROM meal_logs WHERE analysis_id = ?", (row["id"],)).fetchone()
         if existing:
             return {"log": get_log(conn, existing["id"]), "replayed": True}
+        # a newer analysis of an already logged session (e.g. after 'all eaten' was confirmed) replaces that log's
+        # items instead of adding a second log for the same meal
+        same = conn.execute("SELECT id FROM meal_logs WHERE meal_session_id = ? AND source = 'analysis' "
+                            "AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1", (session_id,)).fetchone()
+        if same:
+            conn.execute("DELETE FROM meal_log_items WHERE log_id = ?", (same["id"],))
+            conn.execute("UPDATE meal_logs SET analysis_id = ?, log_date = ?, meal_type = ? WHERE id = ?",
+                         (row["id"], log_date, meal_type, same["id"]))
+            _insert_items(conn, same["id"], items)
+            return {"log": get_log(conn, same["id"]), "replayed": False, "updated": True}
         log_id = uuid.uuid4().hex
         conn.execute("INSERT INTO meal_logs(id, log_date, meal_type, source, meal_session_id, analysis_id, created_at) "
                      "VALUES (?,?,?,?,?,?,?)", (log_id, log_date, meal_type, "analysis", session_id, row["id"], utcnow()))
