@@ -32,3 +32,10 @@ python -m uvicorn backend.app.main:create_app --factory --host 127.0.0.1 --port 
 - 재고 정본은 SQLite. Excel은 입력/내보내기 형식일 뿐, 재수입은 기본 `seed`(기존 재고 유지).
 - 차감 로직을 바꿀 때는 `backend/tests/test_inventory_api.py`와 AIUI 하네스를 같이 돌릴 것.
 - 측정하지 않은 정확도를 문서/보고에 쓰지 말 것.
+
+## Task 4 현장 업무일지 (2026-11-28)
+- 코드: `backend/app/routers/worklogs.py`, `services/worklog_*.py`, `aiui-agent/pages/worklog/`, `lib/worklog-client.js`.
+- DB v5 additive(`worklogs`, `worklog_photos`, `worklog_revisions`), 사진 폴더 `UPLOAD_DIR/worklogs/`(식단과 분리).
+- 실행: 기존과 같음(`uvicorn ...`). 정리: `python scripts/purge_worklogs.py --apply`. PDF가 필요하면 `pip install reportlab`.
+- AIX: 기존 절차 그대로(`aiui-agent/` 전체 Import → Package AIX). `app.json`에 `pages/worklog/worklog` 추가됨.
+- 확인할 것: `docs/task4-device-checklist.md` W1–W20, 데이터 정책 `docs/task4-data-policy.md`.

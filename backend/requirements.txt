@@ -15,6 +15,9 @@ Pillow>=10.0
 # Optional OCR (also needs the Tesseract binary: https://github.com/UB-Mannheim/tesseract/wiki on Windows)
 pytesseract>=0.3.10
 
+# Optional: PDF export of field work logs (GET /api/v1/worklogs/export?format=pdf). Without it -> 501 PDF_UNAVAILABLE
+# reportlab>=4.0
+
 # Tests
 pytest>=8.0
 httpx>=0.27

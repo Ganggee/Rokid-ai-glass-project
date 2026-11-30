@@ -73,6 +73,23 @@ class Settings:
     food_vision_timeout_seconds: float = 30.0
     food_vision_mock_json: str = ""        # provider=mock only (tests / UI demo; results are marked DEMO)
     food_vision_image_max_side: int = 768
+    # Task 4: field work log
+    worklog_author_id: str = "poc-user-1"   # pseudonym; single-user PoC
+    worklog_max_photos: int = 3
+    worklog_max_photo_bytes: int = 10 * 1024 * 1024
+    worklog_photo_retention_days: int = 14
+    worklog_draft_ttl_hours: int = 24
+    worklog_deleted_keep_days: int = 7
+    worklog_is_demo: bool = True            # PoC default: virtual places / equipment only
+    worklog_llm_provider: str = "none"      # none | mock | anthropic | openai_compatible
+    worklog_llm_model: str = "claude-sonnet-5-5"
+    worklog_llm_api_key: str = ""
+    worklog_llm_api_url: str = ""
+    worklog_llm_timeout_seconds: float = 20.0
+    worklog_llm_mock_json: str = ""
+    worklog_rules_mark_done: bool = False   # false: only the person marks an action done (pre-merge review)
+    worklog_vision_provider: str = "none"   # none | mock | food_vision (WORKLOG-01, explicit request only)
+    worklog_vision_mock_json: str = ""
 
 
 def load_settings(env_file: Path | None = None, **overrides) -> Settings:
@@ -113,6 +130,22 @@ def load_settings(env_file: Path | None = None, **overrides) -> Settings:
         food_vision_timeout_seconds=float(env.get("FOOD_VISION_TIMEOUT_SECONDS", "30") or 30),
         food_vision_mock_json=env.get("FOOD_VISION_MOCK_JSON", ""),
         food_vision_image_max_side=int(env.get("FOOD_VISION_IMAGE_MAX_SIDE", "768") or 768),
+        worklog_author_id=env.get("WORKLOG_AUTHOR_ID", "poc-user-1") or "poc-user-1",
+        worklog_max_photos=int(env.get("WORKLOG_MAX_PHOTOS", "3") or 3),
+        worklog_max_photo_bytes=int(env.get("WORKLOG_MAX_PHOTO_MB", "10") or 10) * 1024 * 1024,
+        worklog_photo_retention_days=int(env.get("WORKLOG_PHOTO_RETENTION_DAYS", "14") or 14),
+        worklog_draft_ttl_hours=int(env.get("WORKLOG_DRAFT_TTL_HOURS", "24") or 24),
+        worklog_deleted_keep_days=int(env.get("WORKLOG_DELETED_KEEP_DAYS", "7") or 7),
+        worklog_is_demo=env.get("WORKLOG_IS_DEMO", "true").strip().lower() not in ("0", "false", "no"),
+        worklog_llm_provider=env.get("WORKLOG_LLM_PROVIDER", "none").strip().lower() or "none",
+        worklog_llm_model=env.get("WORKLOG_LLM_MODEL", "claude-sonnet-5-5"),
+        worklog_llm_api_key=env.get("WORKLOG_LLM_API_KEY", ""),
+        worklog_llm_api_url=env.get("WORKLOG_LLM_API_URL", ""),
+        worklog_llm_timeout_seconds=float(env.get("WORKLOG_LLM_TIMEOUT_SECONDS", "20") or 20),
+        worklog_llm_mock_json=env.get("WORKLOG_LLM_MOCK_JSON", ""),
+        worklog_rules_mark_done=env.get("WORKLOG_RULES_MARK_DONE", "false").strip().lower() in ("1", "true", "yes", "on"),
+        worklog_vision_provider=env.get("WORKLOG_VISION_PROVIDER", "none").strip().lower() or "none",
+        worklog_vision_mock_json=env.get("WORKLOG_VISION_MOCK_JSON", ""),
     )
     values.update(overrides)
     for key in ("database_path", "upload_dir"):
@@ -130,6 +163,14 @@ def load_settings(env_file: Path | None = None, **overrides) -> Settings:
         raise RuntimeError("FOOD_VISION_PROVIDER must be none | mock | anthropic | openai_compatible")
     if values["food_vision_provider"] == "openai_compatible" and not values["food_vision_api_url"]:
         raise RuntimeError("FOOD_VISION_API_URL is required for FOOD_VISION_PROVIDER=openai_compatible")
+    if values["worklog_llm_provider"] not in ("none", "mock", "anthropic", "openai_compatible"):
+        raise RuntimeError("WORKLOG_LLM_PROVIDER must be none | mock | anthropic | openai_compatible")
+    if values["worklog_llm_provider"] == "openai_compatible" and not values["worklog_llm_api_url"]:
+        raise RuntimeError("WORKLOG_LLM_API_URL is required for WORKLOG_LLM_PROVIDER=openai_compatible")
+    if values["worklog_vision_provider"] not in ("none", "mock", "food_vision"):
+        raise RuntimeError("WORKLOG_VISION_PROVIDER must be none | mock | food_vision")
+    if not 1 <= int(values["worklog_max_photos"]) <= 10:
+        raise RuntimeError("WORKLOG_MAX_PHOTOS must be 1..10")
     if not 256 <= int(values["food_vision_image_max_side"]) <= 2048:
         raise RuntimeError("FOOD_VISION_IMAGE_MAX_SIDE must be 256..2048")
     values["nutrition_csvs"] = tuple(_resolve(p) if isinstance(p, str) else p for p in values["nutrition_csvs"])

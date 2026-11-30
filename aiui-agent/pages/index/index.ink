@@ -1,7 +1,7 @@
 <script def>
 {
   "navigationBarTitleText": "Dual PoC",
-  "description": "Home: choose Inventory, Meal Analysis or Meal Diary. Shows the real connection state (LOCAL DEMO / SERVER connected / offline / auth failed), decided by /health and an authenticated read, never by configuration alone."
+  "description": "Home: choose Inventory, Meal Analysis, Meal Diary or Field Work Log. Shows the real connection state (LOCAL DEMO / SERVER connected / offline / auth failed), decided by /health and an authenticated read, never by configuration alone."
 }
 </script>
 
@@ -55,6 +55,10 @@ export default {
     this.go('/pages/diary/diary');
   },
 
+  openWorklog() {
+    this.go('/pages/worklog/worklog');
+  },
+
   go(url) {
     this.setData({ navError: '' });
     wx.navigateTo({
@@ -75,6 +79,7 @@ export default {
       <button class="item" bindtap="openInventory">{{t.inventory}}</button>
       <button class="item" bindtap="openMeal">{{t.meal}}</button>
       <button class="item" bindtap="openDiary">{{t.diary}}</button>
+      <button class="item" bindtap="openWorklog">{{t.worklog}}</button>
     </view>
     <text class="error" ink:if="{{navError}}">! {{navError}}</text>
   </view>

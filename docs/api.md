@@ -120,3 +120,26 @@ g 규칙(영양값은 항상 기준표 값이므로 kcal은 항상 `is_estimate=
 - 응답 행에 `verification`(`official_file_import` > `mirror_cross_checked` > `single_mirror` > `web_transcribed` > `demo_mock`), `serving_size_g`, `serving_unit`, `basis`, `source_url`, `retrieved_at`.
 - 자동 매칭은 이름/별칭 **정확 일치**만. 부분 일치와 일반어 별칭(`suggest_aliases`, 예: 된장국→호박된장국, 계란→달걀(생것))은 `candidates`로만 제공.
 - 행 필드 추가: `serving_size_ml`(100 mL 기준 음식), `micro_verification`(당류·나트륨 검증 등급), `verification=legacy_api`(iteration 1 DB의 비DEMO 행).
+
+## Field work log (Task 4)
+모두 `Authorization: Bearer <API_TOKEN>` 필요. **미리보기(`/structure`)와 확정(`/confirm`)은 분리** — confirm 전에는 기록이 아님.
+
+| Method | Path | 설명 |
+|---|---|---|
+| GET | `/api/v1/worklogs/capabilities` | 규칙 정리(항상), AI 공급자 상태, 사진 한도, 보관 정책, `audio_stored:false`, `location_collected:false` |
+| POST | `/api/v1/worklogs` | 초안 `{client_draft_id?, work_date?, location_text?, assignee_text?, products_text?}` → 201. 같은 `client_draft_id` 재시도 = 같은 초안(`replayed`) |
+| PATCH | `/api/v1/worklogs/{id}/draft` | 초안의 날짜·장소·담당·제품 수정 |
+| POST | `/api/v1/worklogs/{id}/photos?captured_at=&source=glasses|admin` | 이미지(multipart `file` / raw `image/*` / JSON base64). JPEG/PNG/WEBP 디코딩 검사, EXIF/GPS 제거, 최대 `WORKLOG_MAX_PHOTOS`(409 `TOO_MANY_PHOTOS`), 같은 바이트 = `duplicate:true`. 초안만(409 `WORKLOG_NOT_DRAFT`) |
+| GET | `/api/v1/worklogs/{id}/photos/{pid}` | 인증된 사진, `no-store` |
+| DELETE | `/api/v1/worklogs/{id}/photos/{pid}` | 초안: 바로 삭제. 확정 기록: `{confirmed:true, reason}` 필요, 이력 기록 |
+| POST | `/api/v1/worklogs/{id}/transcribe-text` | `{raw_transcript, edited_transcript?, transcription_method: device_stt|typed_hud|typed_admin}` (≤2000자, 빈 값 422 `TRANSCRIPT_REQUIRED`) |
+| POST | `/api/v1/worklogs/{id}/structure` | `{mode: rules|llm|auto|device_llm, llm_text?}` → `preview{work_date, work_type, product_candidates, location, assignee, context[], observations[], actions_completed[], follow_up_actions[], actions_unclear[], status, summary, uncertain_fields[], photo_ids[], visual_observation_candidates[], is_demo, structure_source, warnings[]}`. 저장 아님 |
+| POST | `/api/v1/worklogs/{id}/confirm` | `{idempotency_key, confirmed:true, structured}` → 확정(v1). 같은 키·같은 내용 = `replayed`, 같은 키·다른 내용 409 `IDEMPOTENCY_KEY_REUSED`, 다른 키 409 `WORKLOG_ALREADY_CONFIRMED`. 원문 없으면 422 |
+| GET | `/api/v1/worklogs?date_from=&date_to=&product=&work_type=&q=&status=confirmed|draft|deleted&limit=` | 목록 |
+| GET | `/api/v1/worklogs/{id}` | 상세(원문·수정본·구조화·사진 메타·이력 수) |
+| PATCH | `/api/v1/worklogs/{id}` | `{base_version, confirmed:true, changes{...}, edited_transcript?, note?}` → version+1, 이력. 어긋나면 409 `VERSION_CONFLICT` |
+| GET | `/api/v1/worklogs/{id}/revisions` | 변경 이력(confirm / patch / photo_removed / delete) |
+| DELETE | `/api/v1/worklogs/{id}` | `{confirmed:true, hard?:false, reason?}` — 기본 소프트 삭제(사진 즉시 삭제, `WORKLOG_DELETED_KEEP_DAYS` 후 완전 삭제), `hard:true` 즉시. 초안은 항상 완전 삭제 |
+| GET | `/api/v1/worklogs/export?format=csv|xlsx|zip|pdf&date_from=&date_to=&product=&work_type=&include_photos=` | 확정 기록만. CSV UTF-8 BOM, `= + - @ TAB CR`로 시작하는 칸은 `'` 접두(수식 주입 방지). ZIP = CSV + XLSX + photos/. PDF는 reportlab 있을 때(없으면 501 `PDF_UNAVAILABLE`) |
+| POST | `/api/v1/worklogs/purge?dry_run=true` | 보관 정책 적용(만료 초안, 오래된 사진 파일, 삭제 보관기간 지난 기록) |
+| GET | `/admin/worklogs` | PC 관리자 화면(HTML만, 데이터 없음) |
