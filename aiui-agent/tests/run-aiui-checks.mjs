@@ -84,6 +84,9 @@ function makeRuntime(opts = {}) {
     AbortController, setTimeout, clearTimeout, crypto: webcrypto, console: { log() {}, error() {}, warn() {} },
   };
   if (opts.speechEnabled) globals.SpeechRecognition = SpeechRecognition;
+  if (opts.barcodes) globals.BarcodeDetector = class {
+    async detect() { return opts.barcodes.map((rawValue) => ({ rawValue })); }
+  };
   // language-model mock: availability + a session whose prompt() reports whether an image part arrived
   const lm = opts.languageModel || { availability: 'unavailable' };
   state.lmPrompts = [];
@@ -108,13 +111,13 @@ function makeRuntime(opts = {}) {
   return { storage, state, globals };
 }
 
-async function openPage(workspace, relative, rt) {
+async function openPage(workspace, relative, rt, query = {}) {
   const logic = await loadLogic(workspace, relative, rt.globals);
   const page = {
     async call(method, a) { const r = logic.call(method, a); if (r && r.then) await r; await tick(5); return r; },
     data() { return JSON.parse(logic.snapshot()).data; },
   };
-  await page.call('onLoad', {});
+  await page.call('onLoad', query);
   await page.call('onShow');
   return page;
 }
@@ -187,6 +190,80 @@ await check('static: app.json valid, every page has one .ink source, permissions
 await check('static: committed config.js has no server URL or token', async () => {
   const src = fs.readFileSync(path.join(AGENT, 'lib/config.js'), 'utf8');
   assert(/API_BASE_URL: ''/.test(src) && /API_TOKEN: ''/.test(src), 'config.js must be committed empty');
+});
+
+const HOME = 'pages/index/index.ink';
+const DIAG = 'pages/diag/diag.ink';
+function key(code) {
+  return { code, prevented: false, preventDefault() { this.prevented = true; } };
+}
+
+await check('RV101 logic: home arrows select, Enter navigates once, GlobalHook does not navigate', async () => {
+  const rt = makeRuntime();
+  const p = await openPage(AGENT, HOME, rt);
+  const down = key('ArrowDown');
+  await p.call('onKeyUp', down);
+  assert(down.prevented && p.data().selected === 1, 'QR is selected without host scroll');
+  const hook = key('GlobalHook');
+  await p.call('onKeyUp', hook);
+  assert(!hook.prevented && rt.state.navigation.length === 0, 'unknown gesture cannot activate');
+  const enter = key('Enter');
+  await p.call('onKeyUp', enter);
+  await p.call('onKeyUp', key('Enter'));
+  assert(enter.prevented && rt.state.navigation.join() === '/pages/inventory/inventory?focus=qr', 'one QR route');
+});
+
+await check('RV101 logic: Korean home voice, unsupported speech and tap fallback', async () => {
+  for (const [speech, route] of [
+    ['재고 관리', '/pages/inventory/inventory'],
+    ['QR 촬영', '/pages/inventory/inventory?focus=qr'],
+    ['식사 분석', '/pages/meal/meal'],
+    ['식사 일지', '/pages/diary/diary'],
+    ['의료기기 사용가이드', '/pages/guide/guide'],
+    ['현장 업무일지', '/pages/worklog/worklog'],
+  ]) {
+    const rt = makeRuntime({ speechEnabled: true, speech: [speech + ' 열어 줘'] });
+    const p = await openPage(AGENT, HOME, rt);
+    await p.call('voice');
+    assert(rt.state.navigation.join() === route, 'Korean home route for ' + speech);
+  }
+  const fallback = makeRuntime();
+  const q = await openPage(AGENT, HOME, fallback);
+  await q.call('voice');
+  assert(q.data().voiceStatus, 'speech failure is shown');
+  await q.call('activate');
+  assert(fallback.state.navigation.join() === '/pages/inventory/inventory', 'tap route still works');
+});
+
+await check('RV101 logic: diagnostic records key-down, key-up and tap separately', async () => {
+  const p = await openPage(AGENT, DIAG, makeRuntime());
+  await p.call('onKeyDown', key('GlobalHook'));
+  await p.call('onKeyUp', key('Enter'));
+  await p.call('testTap');
+  assert(/DOWN GlobalHook.*UP Enter.*tap/.test(p.data().inputLog), p.data().inputLog);
+});
+
+await check('RV101 logic: on-device QR decoding resolves the CareSens code without a write', async () => {
+  const photo = { data: new ArrayBuffer(1), mimeType: 'image/png' };
+  const p = await openPage(AGENT, INV, makeRuntime({ photo, barcodes: [SENSOR] }), { focus: 'qr' });
+  await p.call('onKeyUp', key('Enter'));
+  assert(p.data().view === 'detail' && p.data().product.product_id === SENSOR, 'resolve-code matched CareSens');
+  assert(p.data().product.stock_qty === 20, 'scan only reads stock');
+});
+
+await check('RV101 logic: inventory arrows, Backspace cancellation and repeated Enter', async () => {
+  const rt = makeRuntime();
+  const p = await openPage(AGENT, INV, rt);
+  await p.call('selectProduct', { id: SENSOR });
+  await p.call('askUseOne');
+  const back = key('Backspace');
+  await p.call('onKeyUp', back);
+  assert(back.prevented && p.data().view === 'detail' && p.data().product.stock_qty === 20, 'back cancels without a write');
+  await p.call('askUseOne');
+  await p.call('onKeyUp', key('ArrowDown'));
+  await p.call('onKeyUp', key('Enter'));
+  await p.call('onKeyUp', key('Enter'));
+  assert(p.data().view === 'detail' && p.data().product.stock_qty === 19, 'one use, no reopening confirmation');
 });
 
 // ------------------------------------------------------------------ 2. LOCAL mode behavior
@@ -333,12 +410,22 @@ if (WITH_SERVER) {
       assert(await backend.stock('CARE-SENS-AIR-APPLICATOR') === 10, 'unchanged 10');
     });
 
-    await check('SERVER: QR photo (camera mock) -> server decode -> product shown', async () => {
-      const photo = makeImage('qr', path.join(tmp, 'qr.png'), 'HICARDI-PATCH');
+    await check('SERVER: QR shortcut -> CareSens -> cancel -> explicit use -> SQLite source and history', async () => {
+      const photo = makeImage('qr', path.join(tmp, 'qr.png'), SENSOR);
       const rt = makeRuntime({ photo });
-      const p = await openPage(ws, INV, rt);
-      await p.call('scanQr');
-      assert(p.data().view === 'detail' && p.data().product.product_id === 'HICARDI-PATCH', 'QR matched, view=' + p.data().view + ' msg=' + p.data().message);
+      const p = await openPage(ws, INV, rt, { focus: 'qr' });
+      const stock = await backend.stock(SENSOR);
+      await p.call('onKeyUp', key('Enter'));
+      assert(p.data().view === 'detail' && p.data().product.product_id === SENSOR, 'QR product resolved');
+      await p.call('askUseOne');
+      await p.call('cancelUse');
+      assert(await backend.stock(SENSOR) === stock, 'cancel writes nothing');
+      await p.call('handleCommandText', '1개 사용');
+      assert(p.data().view === 'confirm' && await backend.stock(SENSOR) === stock, 'voice only requests confirmation');
+      await Promise.all([p.call('confirmUse'), p.call('confirmUse')]);
+      assert(await backend.stock(SENSOR) === stock - 1, 'one deduction');
+      const tx = (await backend.api('/api/v1/inventory/transactions?product_id=' + SENSOR)).items[0];
+      assert(tx.source === 'aiui_qr' && p.data().qrHistory[0].line.includes('QR'), 'QR source stored and displayed');
     });
 
     await check('SERVER: unknown QR -> unrecognized, falls back to list', async () => {

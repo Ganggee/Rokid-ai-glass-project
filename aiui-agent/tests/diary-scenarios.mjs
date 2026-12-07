@@ -84,4 +84,17 @@ export async function diaryScenarios({ check, assert, tick, openPage, makeRuntim
     const lunch = (await backend.api('/api/v1/meal-logs?date=' + y.iso + '&meal_type=lunch')).items;
     assert(lunch.length === 1, 'one lunch log, got ' + lunch.length);
   });
+
+  await check('DIARY: no microphone -> type a meal -> explicit confirmation -> manual source', async () => {
+    const rt = makeRuntime();
+    const p = await openPage(ws, DIARY, rt);
+    await p.call('voice');
+    await p.call('openText');
+    await p.call('onTextInput', { detail: { value: '어제 간식 김밥 1인분 먹었어' } });
+    await p.call('submitText');
+    assert(p.data().view === 'confirm' && logPosts(rt) === 0, 'typed entry requires confirmation');
+    await p.call('saveLog');
+    const logs = (await backend.api('/api/v1/meal-logs?date=' + y.iso)).items;
+    assert(logPosts(rt) === 1 && logs.some((l) => l.source === 'manual' && l.meal_type === 'snack'), 'manual entry stored');
+  });
 }

@@ -42,7 +42,7 @@ export function speechAvailable() {
 }
 
 // One-shot recognition. Resolves the transcript ('' on no match); rejects on error.
-export function recognizeOnce(lang, timeoutMs) {
+export function recognizeOnce(lang, timeoutMs, onCancel) {
   return new Promise((resolve, reject) => {
     if (!speechAvailable()) { reject(new Error('SPEECH_UNAVAILABLE')); return; }
     let done = false;
@@ -50,8 +50,18 @@ export function recognizeOnce(lang, timeoutMs) {
     if (lang) rec.lang = lang;
     rec.interimResults = false;
     rec.maxAlternatives = 1;
-    const finish = (fn, value) => { if (!done) { done = true; clearTimeout(timer); fn(value); } };
-    const timer = setTimeout(() => { try { rec.abort(); } catch (e) { /* ignore */ } finish(reject, new Error('SPEECH_TIMEOUT')); }, timeoutMs || 10000);
+    const finish = (fn, value) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      fn(value);
+    };
+    const stop = (reason) => {
+      if (done) return;
+      finish(reject, new Error(reason));
+      try { rec.abort(); } catch (error) { /* session already ended */ }
+    };
+    const timer = setTimeout(() => stop('SPEECH_TIMEOUT'), timeoutMs || 10000);
     rec.onresult = (event) => {
       let text = '';
       try {
@@ -64,7 +74,8 @@ export function recognizeOnce(lang, timeoutMs) {
     rec.onnomatch = () => finish(resolve, '');
     rec.onerror = (event) => finish(reject, new Error('SPEECH_ERROR:' + ((event && event.error) || 'unknown')));
     rec.onend = () => finish(resolve, '');
-    rec.start();
+    if (onCancel) onCancel(() => stop('SPEECH_CANCELLED'));
+    try { rec.start(); } catch (error) { finish(reject, error); }
   });
 }
 

@@ -8,7 +8,7 @@ export const diaryClient = {
   save(entry) {
     return request(base, { method: 'POST', json: {
       log_date: entry.date, meal_type: entry.meal_type, idempotency_key: entry.key, confirmed: true,
-      source: 'voice', utterance: entry.utterance || null,
+      source: entry.source || 'voice', utterance: entry.utterance || null,
       items: entry.items.map((i) => ({ food_name: i.food_name, nutrition_ref_id: i.nutrition_ref_id || null,
         quantity: i.quantity || null, unit: i.unit || null, grams: i.grams_basis === 'stated' ? i.grams : null,
         spoken_text: i.spoken_text || null })),

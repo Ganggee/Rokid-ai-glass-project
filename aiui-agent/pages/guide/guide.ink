@@ -95,14 +95,22 @@ export default {
   // ---------------------------------------------------------------- asking
   async askVoice() {
     const { t } = this.data;
-    if (this.busy) return;
+    if (this.busy || this.listening) return;
     if (!speechAvailable()) { this.setData({ message: t.noSpeech + ' · ' + t.gdAskText }); return; }
+    const view = this.data.view;
+    this.listening = true;
     this.setData({ busyText: t.listening, message: '' });
     let text = '';
     try {
       text = await recognizeOnce(CONFIG.SPEECH_LANG, 10000);
     } catch (error) {
       this.setData({ busyText: '', message: t.noSpeech + ' (' + String(error && error.message) + ')' });
+      return;
+    } finally {
+      this.listening = false;
+    }
+    if (this.data.view !== view) {
+      this.setData({ busyText: '' });
       return;
     }
     this.setData({ busyText: '' });
@@ -222,23 +230,23 @@ export default {
 
     <view class="body" ink:if="{{view === 'products'}}">
       <scroll-view class="list" scroll-y="true">
-        <button ink:for="{{products}}" class="row" data-id="{{item.id}}" bindtap="selectProduct">{{item.line}}</button>
+        <button tabindex="{{100 + index}}" ink:for="{{products}}" class="row" data-id="{{item.id}}" bindtap="selectProduct">{{item.line}}</button>
       </scroll-view>
     </view>
 
     <view class="body" ink:elif="{{view === 'ask'}}">
       <view class="actions">
-        <button class="act primary" bindtap="askVoice">{{t.gdAskVoice}}</button>
-        <button class="act" bindtap="openText">{{t.gdAskText}}</button>
-        <button class="act" bindtap="changeProduct">{{t.gdChangeProduct}}</button>
+        <button tabindex="1" class="act primary" bindtap="askVoice">{{t.gdAskVoice}}</button>
+        <button tabindex="2" class="act" bindtap="openText">{{t.gdAskText}}</button>
+        <button tabindex="3" class="act" bindtap="changeProduct">{{t.gdChangeProduct}}</button>
       </view>
     </view>
 
     <view class="body" ink:elif="{{view === 'text'}}">
-      <textarea class="input" value="{{draftText}}" placeholder="{{t.gdQuestionHint}}" maxLength="500" bindinput="onTextInput" />
+      <textarea tabindex="4" class="input" value="{{draftText}}" placeholder="{{t.gdQuestionHint}}" maxLength="500" bindinput="onTextInput" />
       <view class="actions">
-        <button class="act primary" bindtap="askText">{{t.gdAsk}}</button>
-        <button class="act" bindtap="newQuestion">{{t.cancel}}</button>
+        <button tabindex="5" class="act primary" bindtap="askText">{{t.gdAsk}}</button>
+        <button tabindex="6" class="act" bindtap="newQuestion">{{t.cancel}}</button>
       </view>
     </view>
 
@@ -249,12 +257,12 @@ export default {
       <text class="warn" ink:if="{{warnLine}}">{{warnLine}}</text>
       <text class="line" ink:if="{{demoLine}}">{{demoLine}}</text>
       <view class="actions">
-        <button class="act primary" bindtap="nextScreen">{{t.gdNext}}</button>
-        <button class="act" bindtap="prevScreen">{{t.gdPrev}}</button>
-        <button class="act" bindtap="repeat">{{t.gdRepeat}}</button>
-        <button class="act" bindtap="showSource">{{t.gdSourceBtn}}</button>
-        <button class="act" bindtap="askVoice">{{t.gdCommand}}</button>
-        <button class="act" bindtap="newQuestion">{{t.gdNewQ}}</button>
+        <button tabindex="7" class="act primary" bindtap="nextScreen">{{t.gdNext}}</button>
+        <button tabindex="8" class="act" bindtap="prevScreen">{{t.gdPrev}}</button>
+        <button tabindex="9" class="act" bindtap="repeat">{{t.gdRepeat}}</button>
+        <button tabindex="10" class="act" bindtap="showSource">{{t.gdSourceBtn}}</button>
+        <button tabindex="11" class="act" bindtap="askVoice">{{t.gdCommand}}</button>
+        <button tabindex="12" class="act" bindtap="newQuestion">{{t.gdNewQ}}</button>
       </view>
     </view>
 
@@ -263,19 +271,19 @@ export default {
         <text ink:for="{{sourceLines}}" class="line">{{item.line}}</text>
       </scroll-view>
       <view class="actions">
-        <button class="act" bindtap="backToAnswer">{{t.back}}</button>
+        <button tabindex="13" class="act" bindtap="backToAnswer">{{t.back}}</button>
       </view>
     </view>
 
     <view class="body" ink:elif="{{view === 'notanswer'}}">
       <text class="name">{{reasonLine}}</text>
       <scroll-view class="list" scroll-y="true">
-        <button ink:for="{{candidates}}" class="row" data-id="{{item.id}}" bindtap="chooseCandidate">{{item.line}}</button>
+        <button tabindex="{{100 + index}}" ink:for="{{candidates}}" class="row" data-id="{{item.id}}" bindtap="chooseCandidate">{{item.line}}</button>
         <text ink:for="{{sourceLines}}" class="line">{{item.line}}</text>
       </scroll-view>
       <view class="actions">
-        <button class="act" bindtap="newQuestion">{{t.gdNewQ}}</button>
-        <button class="act" bindtap="changeProduct">{{t.gdChangeProduct}}</button>
+        <button tabindex="14" class="act" bindtap="newQuestion">{{t.gdNewQ}}</button>
+        <button tabindex="15" class="act" bindtap="changeProduct">{{t.gdChangeProduct}}</button>
       </view>
     </view>
 

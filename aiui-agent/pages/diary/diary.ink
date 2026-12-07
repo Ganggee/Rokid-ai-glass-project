@@ -16,7 +16,7 @@ import { newIdempotencyKey } from '../../lib/ids.js';
 export default {
   data: {
     t: {},
-    view: 'home', // home | confirm | ask | view | busy | noserver
+    view: 'home', // home | text | confirm | ask | view | busy | noserver
     heading: '',
     lines: [],
     items: [],
@@ -24,6 +24,7 @@ export default {
     message: '',
     busyText: '',
     lastHeard: '',
+    draftText: '',
   },
 
   onLoad() {
@@ -40,7 +41,9 @@ export default {
   onKeyUp(event) {
     if (event && event.code === 'Backspace' && this.data.view !== 'home') {
       if (event.preventDefault) event.preventDefault();
-      if (this.data.view === 'confirm') this.cancelLog(); else this.goHome();
+      if (this.data.view === 'confirm') this.cancelLog();
+      else if (this.data.view === 'text') this.closeText();
+      else this.goHome();
     }
   },
 
@@ -52,8 +55,10 @@ export default {
   // ---------------------------------------------------------------- voice
   async voice() {
     const { t } = this.data;
-    if (this.busy) return;
+    if (this.busy || this.listening) return;
     if (!speechAvailable()) { this.setData({ message: t.noSpeech }); return; }
+    const view = this.data.view;
+    this.listening = true;
     this.setData({ busyText: t.listening, message: '' });
     let text = '';
     try {
@@ -61,13 +66,37 @@ export default {
     } catch (error) {
       this.setData({ busyText: '', message: t.noSpeech + ' (' + String(error && error.message) + ')' });
       return;
+    } finally {
+      this.listening = false;
+    }
+    if (this.data.view !== view) {
+      this.setData({ busyText: '' });
+      return;
     }
     this.setData({ busyText: '', lastHeard: text });
     return this.handleText(text);
   },
 
-  // Also used for typed text (Simulator) and tests.
-  async handleText(text) {
+  openText() {
+    if (this.busy) return;
+    this.textReturnView = this.data.view;
+    this.setData({ view: 'text', draftText: '', message: '' });
+  },
+
+  closeText() {
+    if (this.busy) return;
+    this.setData({ view: this.textReturnView || 'home', draftText: '', message: '' });
+  },
+
+  onTextInput(event) {
+    this.setData({ draftText: String(event?.detail?.value || '').slice(0, 500) });
+  },
+
+  submitText() {
+    return this.handleText(this.data.draftText.trim(), 'manual');
+  },
+
+  async handleText(text, source = 'voice') {
     const { t } = this.data;
     if (!text) { this.setData({ message: t.noSpeech }); return; }
     if (this.busy) return;
@@ -86,7 +115,7 @@ export default {
     }
     if (cmd.intent === 'record') {
       // date was fixed by the server at parse time; it is sent back unchanged on save
-      this.pending = { date: cmd.date, meal_type: cmd.meal_type, items: cmd.items, utterance: text,
+      this.pending = { date: cmd.date, meal_type: cmd.meal_type, items: cmd.items, utterance: text, source,
         key: newIdempotencyKey('diary'), choice: cmd.items.map(() => 0) };
       this.renderPending();
       this.setData({ view: 'confirm', message: heard + (cmd.warnings && cmd.warnings.length ? ' / ' + cmd.warnings[0] : '') });
@@ -212,29 +241,39 @@ export default {
 
     <view class="body" ink:if="{{view === 'home'}}">
       <view class="actions">
-        <button class="act primary" bindtap="voice">{{t.voiceLog}}</button>
-        <button class="act" bindtap="showToday">{{t.today}}</button>
-        <button class="act" bindtap="showYesterday">{{t.yesterday}}</button>
+        <button tabindex="1" class="act primary" bindtap="voice">{{t.voiceLog}}</button>
+        <button tabindex="2" class="act" bindtap="showToday">{{t.today}}</button>
+        <button tabindex="3" class="act" bindtap="showYesterday">{{t.yesterday}}</button>
+        <button tabindex="4" class="act" bindtap="openText">{{t.wlText}}</button>
+      </view>
+    </view>
+
+    <view class="body" ink:elif="{{view === 'text'}}">
+      <textarea tabindex="1" class="input" value="{{draftText}}" maxLength="500" bindinput="onTextInput" />
+      <view class="actions">
+        <button tabindex="2" class="act primary" bindtap="submitText">{{t.confirm}}</button>
+        <button tabindex="3" class="act" bindtap="closeText">{{t.cancel}}</button>
       </view>
     </view>
 
     <view class="body" ink:elif="{{view === 'confirm'}}">
       <text class="name">{{heading}}</text>
       <scroll-view class="list" scroll-y="true">
-        <button ink:for="{{items}}" class="row" data-index="{{index}}" bindtap="switchCandidate">{{item.line}}</button>
+        <button tabindex="{{100 + index}}" ink:for="{{items}}" class="row" data-index="{{index}}" bindtap="switchCandidate">{{item.line}}</button>
       </scroll-view>
       <view class="actions">
-        <button class="act primary" bindtap="saveLog">{{t.save}}</button>
-        <button class="act" bindtap="cancelLog">{{t.cancel}}</button>
-        <button class="act" bindtap="voice">{{t.voice}}</button>
+        <button tabindex="4" class="act primary" bindtap="saveLog">{{t.save}}</button>
+        <button tabindex="5" class="act" bindtap="cancelLog">{{t.cancel}}</button>
+        <button tabindex="6" class="act" bindtap="voice">{{t.voice}}</button>
       </view>
     </view>
 
     <view class="body" ink:elif="{{view === 'ask'}}">
       <text class="name">{{question}}</text>
       <view class="actions">
-        <button class="act primary" bindtap="voice">{{t.voice}}</button>
-        <button class="act" bindtap="goHome">{{t.back}}</button>
+        <button tabindex="7" class="act primary" bindtap="voice">{{t.voice}}</button>
+        <button tabindex="8" class="act" bindtap="openText">{{t.wlText}}</button>
+        <button tabindex="9" class="act" bindtap="goHome">{{t.back}}</button>
       </view>
     </view>
 
@@ -244,11 +283,11 @@ export default {
         <text ink:for="{{lines}}" class="line">{{item.line}}</text>
       </scroll-view>
       <view class="actions">
-        <button class="act primary" bindtap="readAloud">{{t.readAloud}}</button>
-        <button class="act" bindtap="prevDay">{{t.prevDay}}</button>
-        <button class="act" bindtap="nextDay">{{t.nextDay}}</button>
-        <button class="act" bindtap="voice">{{t.voice}}</button>
-        <button class="act" bindtap="goHome">{{t.back}}</button>
+        <button tabindex="9" class="act primary" bindtap="readAloud">{{t.readAloud}}</button>
+        <button tabindex="10" class="act" bindtap="prevDay">{{t.prevDay}}</button>
+        <button tabindex="11" class="act" bindtap="nextDay">{{t.nextDay}}</button>
+        <button tabindex="12" class="act" bindtap="voice">{{t.voice}}</button>
+        <button tabindex="13" class="act" bindtap="goHome">{{t.back}}</button>
       </view>
     </view>
 
@@ -304,6 +343,12 @@ export default {
   font-size: 17px;
   line-height: 22px;
   font-weight: 500;
+}
+.input {
+  color: #40ff5e;
+  min-height: 40px;
+  border: 1px solid #40ff5e;
+  font-size: 14px;
 }
 .list {
   flex: 1;
