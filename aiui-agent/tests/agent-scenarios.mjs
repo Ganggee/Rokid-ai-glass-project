@@ -20,7 +20,7 @@ const SCRIPT = {
 };
 
 export async function agentScenarios(ctx) {
-  const { check, assert, openPage, makeRuntime, makeImage, prepareWorkspace, Backend, TOKEN, tmp } = ctx;
+  const { check, assert, tick, openPage, makeRuntime, makeImage, prepareWorkspace, Backend, TOKEN, tmp } = ctx;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-backend-'));
   const scriptPath = path.join(dir, 'mock-script.json');
   fs.writeFileSync(scriptPath, JSON.stringify(SCRIPT));
@@ -31,12 +31,17 @@ export async function agentScenarios(ctx) {
   const qrPhoto = makeImage('qr', path.join(tmp, 'agent-qr.png'), SENSOR);
 
   try {
-    await check('AGENT home: AI agent menu added, existing menus kept', async () => {
+    await check('AGENT home: AI agent is a menu entry after the existing ones (RV101 order kept) and a voice command', async () => {
       const rt = makeRuntime();
       const p = await openPage(ws, HOME, rt);
-      for (const m of ['openAgent', 'openInventory', 'openMeal', 'openDiary', 'openGuide', 'openWorklog']) await p.call(m);
-      assert(rt.state.navigation.join(',') === '/pages/agent/agent,/pages/inventory/inventory,/pages/meal/meal,/pages/diary/diary,/pages/guide/guide,/pages/worklog/worklog',
-        'menus: ' + rt.state.navigation.join(','));
+      for (let i = 0; i < 6; i++) await p.call('next');
+      assert(p.data().menuLabel === p.data().t.agent, 'label: ' + p.data().menuLabel);
+      await p.call('activate');
+      assert(rt.state.navigation.pop() === '/pages/agent/agent', 'menu -> agent');
+      const rt2 = makeRuntime({ speechEnabled: true, speech: ['AI 에이전트 열어 줘'] });
+      const p2 = await openPage(ws, HOME, rt2);
+      await p2.call('voice');
+      assert(rt2.state.navigation.join() === '/pages/agent/agent', 'voice -> agent: ' + rt2.state.navigation.join());
     });
 
     await check('AGENT voice "사용" -> confirmation view, no change; double confirm tap -> one decrement; DEMO label (mock)', async () => {
@@ -67,6 +72,24 @@ export async function agentScenarios(ctx) {
       const d = p.data();
       assert(d.view === 'cancelled' && d.confirmation === null, 'cancelled: ' + JSON.stringify(d));
       assert(await be.stock(SENSOR) === before, 'unchanged');
+    });
+
+    await check('AGENT RV101 keys: on a confirmation Enter = Cancel (default), Down+Enter = Confirm once', async () => {
+      const key = (code) => ({ code, prevented: false, preventDefault() { this.prevented = true; } });
+      const before = await be.stock(SENSOR);
+      const p = await openPage(ws, AG, makeRuntime());
+      await p.call('newChat');
+      await p.call('sendText', '케어센스 센서 2개 사용했어');
+      await p.call('onKeyUp', key('Enter'));
+      assert(p.data().view === 'cancelled' && await be.stock(SENSOR) === before, 'default key action cancels: ' + p.data().view);
+      await p.call('sendText', '케어센스 센서 2개 사용했어');
+      assert(p.data().view === 'confirm', 'confirm again');
+      const down = key('ArrowDown');
+      await p.call('onKeyUp', down);
+      assert(down.prevented && p.data().keySelection === p.data().t.agConfirmBtn, 'selection: ' + p.data().keySelection);
+      await tick(400); // Enter debounce (350 ms)
+      await p.call('onKeyUp', key('Enter'));
+      assert(p.data().view === 'done' && await be.stock(SENSOR) === before - 2, 'confirmed once: ' + p.data().view);
     });
 
     await check('AGENT read-only question -> success view with the stock (tool result, not model text)', async () => {

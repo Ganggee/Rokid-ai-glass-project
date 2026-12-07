@@ -405,15 +405,15 @@ export default {
 
     <view class="body" ink:if="{{view === 'start'}}">
       <view class="actions">
-        <button class="act primary" bindtap="startMeal">{{t.newMeal}}</button>
+        <button tabindex="1" class="act primary" bindtap="startMeal">{{t.newMeal}}</button>
       </view>
     </view>
 
     <view class="body" ink:elif="{{view === 'before'}}">
       <text class="name">{{t.before}}</text>
       <view class="actions">
-        <button class="act primary" bindtap="captureBefore">{{t.before}}</button>
-        <button class="act" bindtap="restart">{{t.restart}}</button>
+        <button tabindex="2" class="act primary" bindtap="captureBefore">{{t.before}}</button>
+        <button tabindex="3" class="act" bindtap="restart">{{t.restart}}</button>
       </view>
     </view>
 
@@ -423,16 +423,16 @@ export default {
         <view ink:for="{{foods}}" class="region">
           <text class="line">{{item.text}}</text>
           <view class="actions">
-            <button class="act small" data-index="{{index}}" bindtap="changeFood">{{t.change}}</button>
-            <button class="act small" data-index="{{index}}" bindtap="toggleFood">{{item.toggleText}}</button>
-            <button class="act small" data-index="{{index}}" bindtap="cycleFoodGrams">{{t.grams}}</button>
+            <button tabindex="{{100 + index * 3 + 0}}" class="act small" data-index="{{index}}" bindtap="changeFood">{{t.change}}</button>
+            <button tabindex="{{100 + index * 3 + 1}}" class="act small" data-index="{{index}}" bindtap="toggleFood">{{item.toggleText}}</button>
+            <button tabindex="{{100 + index * 3 + 2}}" class="act small" data-index="{{index}}" bindtap="cycleFoodGrams">{{t.grams}}</button>
           </view>
         </view>
       </scroll-view>
       <view class="actions">
-        <button class="act primary" bindtap="confirmFoods">{{t.saveItems}}</button>
-        <button class="act" bindtap="retakeBefore">{{t.retake}}</button>
-        <button class="act" bindtap="manualLabels">{{t.manualLabel}}</button>
+        <button tabindex="4" class="act primary" bindtap="confirmFoods">{{t.saveItems}}</button>
+        <button tabindex="5" class="act" bindtap="retakeBefore">{{t.retake}}</button>
+        <button tabindex="6" class="act" bindtap="manualLabels">{{t.manualLabel}}</button>
       </view>
     </view>
 
@@ -442,23 +442,23 @@ export default {
         <view ink:for="{{regions}}" class="region">
           <text class="line">{{item.text}}</text>
           <view class="actions">
-            <button class="act small" data-index="{{index}}" bindtap="cycleLabel">{{t.label}}</button>
-            <button class="act small" data-index="{{index}}" bindtap="cycleGrams">{{t.grams}}</button>
+            <button tabindex="{{100 + index * 2}}" class="act small" data-index="{{index}}" bindtap="cycleLabel">{{t.label}}</button>
+            <button tabindex="{{101 + index * 2}}" class="act small" data-index="{{index}}" bindtap="cycleGrams">{{t.grams}}</button>
           </view>
         </view>
       </scroll-view>
       <view class="actions">
-        <button class="act primary" bindtap="saveItems">{{t.saveItems}}</button>
-        <button class="act" bindtap="skipLabels">{{t.skipLabels}}</button>
+        <button tabindex="7" class="act primary" bindtap="saveItems">{{t.saveItems}}</button>
+        <button tabindex="8" class="act" bindtap="skipLabels">{{t.skipLabels}}</button>
       </view>
     </view>
 
     <view class="body" ink:elif="{{view === 'after'}}">
       <text class="name">{{t.after}}</text>
       <view class="actions">
-        <button class="act primary" bindtap="captureAfter">{{t.after}}</button>
-        <button class="act" ink:if="{{canAnalyze}}" bindtap="analyze">{{t.analyze}}</button>
-        <button class="act" bindtap="restart">{{t.restart}}</button>
+        <button tabindex="9" class="act primary" bindtap="captureAfter">{{t.after}}</button>
+        <button tabindex="10" class="act" ink:if="{{canAnalyze}}" bindtap="analyze">{{t.analyze}}</button>
+        <button tabindex="11" class="act" bindtap="restart">{{t.restart}}</button>
       </view>
     </view>
 
@@ -469,27 +469,27 @@ export default {
       <scroll-view class="list" scroll-y="true">
         <view ink:for="{{resultLines}}" class="region">
           <text class="line">{{item.line}}</text>
-          <button class="act small" ink:if="{{item.confirmable}}" data-index="{{index}}" bindtap="confirmAllEaten">{{t.confirmAllEaten}}</button>
+          <button tabindex="{{index + 100}}" class="act small" ink:if="{{item.confirmable}}" data-index="{{index}}" bindtap="confirmAllEaten">{{t.confirmAllEaten}}</button>
         </view>
         <text ink:for="{{resultWarnings}}" class="warn">{{item.line}}</text>
       </scroll-view>
       <text class="warn" ink:if="{{resultGuide}}">{{resultGuide}}</text>
       <view class="actions">
-        <button class="act" ink:if="{{resultGuide || needsCheck}}" bindtap="retakeAfter">{{t.retakeAfter}}</button>
-        <button class="act primary" bindtap="chooseLogMeal">{{t.logMeal}}</button>
-        <button class="act" bindtap="analyze">{{t.analyze}}</button>
-        <button class="act" bindtap="restart">{{t.newMeal}}</button>
+        <button tabindex="12" class="act" ink:if="{{resultGuide || needsCheck}}" bindtap="retakeAfter">{{t.retakeAfter}}</button>
+        <button tabindex="13" class="act primary" bindtap="chooseLogMeal">{{t.logMeal}}</button>
+        <button tabindex="14" class="act" bindtap="analyze">{{t.analyze}}</button>
+        <button tabindex="15" class="act" bindtap="restart">{{t.newMeal}}</button>
       </view>
     </view>
 
     <view class="body" ink:elif="{{view === 'logmeal'}}">
       <text class="name">{{t.chooseMeal}}</text>
       <view class="actions">
-        <button class="act" data-meal="breakfast" bindtap="logMealAs">{{t.breakfast}}</button>
-        <button class="act" data-meal="lunch" bindtap="logMealAs">{{t.lunch}}</button>
-        <button class="act" data-meal="dinner" bindtap="logMealAs">{{t.dinner}}</button>
-        <button class="act" data-meal="snack" bindtap="logMealAs">{{t.snack}}</button>
-        <button class="act" bindtap="backToResult">{{t.back}}</button>
+        <button tabindex="16" class="act" data-meal="breakfast" bindtap="logMealAs">{{t.breakfast}}</button>
+        <button tabindex="17" class="act" data-meal="lunch" bindtap="logMealAs">{{t.lunch}}</button>
+        <button tabindex="18" class="act" data-meal="dinner" bindtap="logMealAs">{{t.dinner}}</button>
+        <button tabindex="19" class="act" data-meal="snack" bindtap="logMealAs">{{t.snack}}</button>
+        <button tabindex="20" class="act" bindtap="backToResult">{{t.back}}</button>
       </view>
     </view>
 

@@ -229,6 +229,7 @@ const ko = {
   diagSaved: '서버 기록',
   diagNotSaved: '서버 미연결 - 기록 안 됨',
   diagPressBackAgain: 'Backspace 기록됨 - 한 번 더 누르면 뒤로',
+  diagTapTest: '탭 테스트',
   diagKeyHint: '키를 눌러 보세요 (Enter, 방향, Backspace)',
   diagAi: '기기 AI 이미지',
   diagAiNeedPhoto: '먼저 카메라 점검으로 사진을 찍으세요',
@@ -318,6 +319,7 @@ const en = {
   diag: 'Device check', diagConn: 'Connection', diagCamera: 'Camera', diagSpeech: 'Speech', diagDisplay: 'Display',
   diagKeys: 'Save key log', diagLooksOk: 'Looks OK', diagLooksBad: 'Broken/overlap', diagSample: 'Display check: CareSens sensor stock',
   diagSaved: 'logged on server', diagNotSaved: 'no server - not logged', diagPressBackAgain: 'Backspace logged - press again to go back',
+  diagTapTest: 'Test tap',
   diagKeyHint: 'Press keys (Enter, arrows, Backspace)',
   diagAi: 'On-device AI image', diagAiNeedPhoto: 'Take a photo with Camera first',
 };

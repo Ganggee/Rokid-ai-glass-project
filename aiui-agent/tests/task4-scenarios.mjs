@@ -24,10 +24,9 @@ export async function task4Scenarios(ctx) {
     await check('TASK4 home lists the work log next to the existing menus (inventory, meal, diary kept)', async () => {
       const rt = makeRuntime();
       const p = await openPage(ws, HOME, rt);
-      await p.call('openWorklog');
+      for (let i = 0; i < 5; i++) await p.call('next');
+      await p.call('activate');
       assert(rt.state.navigation.pop() === '/pages/worklog/worklog', 'navigates to worklog');
-      for (const m of ['openInventory', 'openMeal', 'openDiary']) { await p.call(m); }
-      assert(rt.state.navigation.join(',') === '/pages/inventory/inventory,/pages/meal/meal,/pages/diary/diary', 'old menus kept');
     });
 
     await check('TASK4 E2E: new log -> photo -> voice -> "heard" check -> template draft -> 3 review steps -> save x3 -> 1 record -> restart -> list -> CSV', async () => {

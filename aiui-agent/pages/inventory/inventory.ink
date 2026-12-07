@@ -7,6 +7,7 @@
 
 <script setup>
 import wx from 'wx';
+import { stepSelection, acceptEnter } from '../../lib/glass-keys.js';
 import { describeError, uploadImage } from '../../lib/api-client.js';
 import { checkConnection, connectionText, excelText } from '../../lib/connection.js';
 import { diffText, parseCount, statusLine } from '../../lib/count.js';
@@ -45,6 +46,12 @@ function resolveReason(data, t) {
   return parts.length ? ' (' + parts.join(', ') + ')' : '';
 }
 
+function historyRow(tx) {
+  const delta = (tx.quantity_delta > 0 ? '+' : '') + tx.quantity_delta;
+  const source = tx.source === 'aiui_qr' ? ' · QR' : '';
+  return { id: String(tx.id), line: shortTime(tx.created_at) + '  ' + delta + ' → ' + tx.stock_after + source };
+}
+
 export default {
   data: {
     t: {},
@@ -60,6 +67,8 @@ export default {
     candidateTitle: '',
     history: [],
     pendingText: '',
+    keySelection: '',
+    qrHistory: [],
     lastHeard: '',
     connState: 'CHECKING',
     opStatus: '', // '' | done | failed | uncertain
@@ -71,7 +80,8 @@ export default {
     countDiff: '0',
   },
 
-  onLoad() {
+  onLoad(query) {
+    this.focusQr = query && query.focus === 'qr';
     const t = strings();
     this.backend = inventoryBackend();
     this.busy = false;
@@ -79,15 +89,32 @@ export default {
     this.setData({ t, mode: this.backend.mode, modeText: t.connChecking });
   },
 
-  onShow() {
-    return this.boot();
+  async onShow() {
+    await this.boot();
+    if (this.focusQr && this.data.view === 'list') {
+      this.keyIndex = 0;
+      this.keyView = 'list';
+      this.setData({ keySelection: this.data.t.scanQr });
+    }
+  },
+
+  onHide() { this.cancelSpeech(); },
+  onUnload() { this.cancelSpeech(); },
+
+  cancelSpeech() {
+    if (!this.stopSpeech) return;
+    const stop = this.stopSpeech;
+    this.stopSpeech = null;
+    stop();
+    this.busy = false;
+    this.setData({ busyText: '' });
   },
 
   async boot() {
     const c = await this.refreshConnection();
     if (this.backend.mode === 'SERVER' && c.state !== 'CONNECTED') {
       // never reconcile or write while the server is unreachable; show the journal as uncertain
-      if (loadPending()) this.setData({ view: 'pending', pendingText: this.data.t.uncertain });
+      if (loadPending()) this.setData({ keySelection: '', view: 'pending', pendingText: this.data.t.uncertain });
       await this.loadProducts();
       return;
     }
@@ -181,30 +208,43 @@ export default {
       this.setData({ message: t.recovered + ': ' + result.product.product_name + ' ' + result.product.stock_qty + ' ' + result.product.unit });
     } else if (result.state === 'not_applied') {
       this.pendingKey = result.op.key;
-      this.setData({ view: 'pending', quantity: result.op.quantity, pendingText: t.notApplied + ': ' + result.op.productId + ' x' + result.op.quantity,
+      this.setData({ keySelection: '', view: 'pending', quantity: result.op.quantity, pendingText: t.notApplied + ': ' + result.op.productId + ' x' + result.op.quantity,
         product: { product_id: result.op.productId, product_name: result.op.productId, stock_qty: '-', unit: '' } });
     } else if (result.state === 'unknown') {
       this.pendingKey = result.op.key;
-      this.setData({ view: 'pending', pendingText: t.uncertain, message: describeError(result, t) });
+      this.setData({ keySelection: '', view: 'pending', pendingText: t.uncertain, message: describeError(result, t) });
     }
   },
 
   // ---------------------------------------------------------------- navigation
   selectProduct(event) {
+    if (this.busy || !['list', 'candidates'].includes(this.data.view)) return;
     const id = (event && event.id) || (event && event.currentTarget && event.currentTarget.dataset && event.currentTarget.dataset.id)
       || (event && event.target && event.target.dataset && event.target.dataset.id);
     const fromCandidates = this.data.view === 'candidates' ? this.data.candidates.find((p) => p.product_id === id) : null;
     const product = fromCandidates || this.data.products.find((p) => p.product_id === id);
     if (!product) return;
     if (fromCandidates) this.sendFeedback(this.candidateSource || 'ocr', 'selected', id);
-    this.showProduct(product);
+    return this.showProduct(product);
   },
 
-  async showProduct(product) {
-    this.setData({ view: 'detail', product, message: '', candidates: [], statusLine: '' });
+  async showProduct(product, source = 'aiui') {
+    this.useSource = source;
+    this.focusQr = false;
+    this.setData({ qrHistory: [], busyText: '' });
+    this.setData({ keySelection: '', view: 'detail', product, message: '', candidates: [], statusLine: '' });
     const r = await this.backend.get(product.product_id);
-    if (r.ok) this.setData({ product: r.data });
+    if (r.ok && this.data.product?.product_id === product.product_id && this.data.view === 'detail') {
+      this.setData({ product: r.data });
+    }
     await this.loadStatusLine(product.product_id);
+    if (source === 'aiui_qr') await this.loadQrHistory(product.product_id);
+  },
+
+  async loadQrHistory(productId) {
+    const result = await this.backend.transactions(productId);
+    if (this.useSource !== 'aiui_qr' || this.data.product?.product_id !== productId) return;
+    this.setData({ qrHistory: result.ok ? result.data.items.slice(0, 2).map(historyRow) : [] });
   },
 
   // low stock / expiry line (SERVER only; LOCAL DEMO has no thresholds)
@@ -218,31 +258,87 @@ export default {
 
   goBack() {
     if (this.busy) return;
-    this.setData({ view: 'list', message: '', candidates: [], opText: '', opStatus: '' });
+    this.useSource = 'aiui';
+    this.setData({ keySelection: '', view: 'list', message: '', candidates: [], qrHistory: [], opText: '', opStatus: '' });
     return this.loadProducts();
   },
 
-  onKeyUp(event) {
-    if (event && event.code === 'Backspace' && this.data.view !== 'list') {
-      if (event.preventDefault) event.preventDefault();
-      const v = this.data.view;
-      if (v === 'confirm') this.cancelUse();
-      else if (v === 'countConfirm') this.cancelCountApply();
-      else if (v === 'count') this.cancelCount();
-      else if (v !== 'countPending') this.goBack();
+  keyOptions() {
+    const { t, products, candidates, view, mode, connState } = this.data;
+    const productActions = (items) => items.map((product) => [
+      product.label || product.product_name, 'selectProduct', { id: product.product_id },
+    ]);
+    const recheck = mode === 'SERVER' && connState !== 'CONNECTED' ? [[t.recheck, 'recheck']] : [];
+    switch (view) {
+      case 'list': {
+        const scan = [t.scanQr, 'scanQr'];
+        const actions = [[t.photoId, 'identifyByPhoto'], [t.voice, 'voiceCommand'],
+          [t.refresh, 'loadProducts'], [t.diag, 'openDiag'], ...recheck];
+        return this.focusQr ? [scan, ...productActions(products), ...actions]
+          : [...productActions(products), scan, ...actions];
+      }
+      case 'detail': return [[t.useOne, 'askUseOne'], [t.history, 'showHistory'], [t.voice, 'voiceCommand'],
+        ...(mode === 'SERVER' ? [[t.countMode, 'startCount']] : []), [t.back, 'goBack'], ...recheck];
+      case 'confirm': return [[t.cancel, 'cancelUse'], [t.confirm, 'confirmUse'], [t.voice, 'voiceCommand']];
+      case 'count': return [['-1', 'countMinus1'], ['+1', 'countPlus1'], ['-10', 'countMinus10'], ['+10', 'countPlus10'],
+        [t.voice, 'countVoice'], [t.countApply, 'askCountApply'], [t.back, 'cancelCount']];
+      case 'countConfirm': return [[t.cancel, 'cancelCountApply'], [t.confirm, 'confirmCount']];
+      case 'pending': return [[t.checkStatus, 'checkPending'], [t.retry, 'retryPending'], [t.back, 'discardPending']];
+      case 'countPending': return [[t.checkStatus, 'checkCountStatus'], [t.retry, 'retryCount'], [t.back, 'leaveCountPending']];
+      case 'candidates': return [...productActions(candidates), [t.manualSelect, 'manualFallback']];
+      case 'history': return [[t.back, 'closeHistory']];
+      default: return [];
     }
+  },
+
+  closeHistory() { this.setData({ keySelection: '', view: 'detail', busyText: '', message: '' }); },
+
+  onKeyUp(event) {
+    if (!event) return;
+    const { code } = event;
+    const view = this.data.view;
+    if (code === 'Backspace' && this.stopSpeech) {
+      event.preventDefault();
+      this.cancelSpeech();
+      return;
+    }
+    if (code === 'Backspace' && view !== 'list') {
+      event.preventDefault();
+      if (this.busy) return;
+      if (view === 'confirm') this.cancelUse();
+      else if (view === 'countConfirm') this.cancelCountApply();
+      else if (view === 'count') this.cancelCount();
+      else if (view === 'history') this.closeHistory();
+      else if (view === 'countPending') this.leaveCountPending();
+      else this.goBack();
+      return;
+    }
+    if (!['ArrowUp', 'ArrowDown', 'Enter'].includes(code)) return;
+    event.preventDefault();
+    if (this.busy) return;
+    const options = this.keyOptions();
+    if (!options.length) return;
+    const active = this.keyView === view && this.data.keySelection ? this.keyIndex : 0;
+    this.keyIndex = code === 'Enter' ? Math.min(active, options.length - 1)
+      : stepSelection(active, code === 'ArrowUp' ? -1 : 1, options.length);
+    this.keyView = view;
+    const [label, method, arg] = options[this.keyIndex];
+    this.setData({ keySelection: label });
+    if (code === 'Enter' && acceptEnter(this)) return this[method](arg);
   },
 
   // ---------------------------------------------------------------- use flow
   askUse(quantity) {
-    if (!this.data.product || this.busy) return;
+    if (this.data.view !== 'detail' || !this.data.product || this.busy) return;
     if (this.serverUnavailable()) {
       this.setData({ opStatus: 'failed', opText: this.data.t.offlineBlocked, message: this.data.t.offlineBlocked });
       return;
     }
     const q = typeof quantity === 'number' && quantity > 0 ? quantity : 1;
     this.pendingKey = newIdempotencyKey('use'); // one key per confirmation screen: double taps reuse it
-    this.setData({ view: 'confirm', quantity: q, message: '', opStatus: '', opText: '', excelLine: '' });
+    this.keyView = 'confirm';
+    this.keyIndex = 0;
+    this.setData({ keySelection: this.data.t.cancel, view: 'confirm', quantity: q, message: '', opStatus: '', opText: '', excelLine: '' });
   },
 
   askUseOne() {
@@ -250,9 +346,9 @@ export default {
   },
 
   cancelUse() {
-    if (this.busy) return;
+    if (this.busy || this.data.view !== 'confirm') return;
     this.pendingKey = '';
-    this.setData({ view: 'detail', message: this.data.t.cancelled });
+    this.setData({ keySelection: '', view: 'detail', message: this.data.t.cancelled });
   },
 
   async confirmUse() {
@@ -260,27 +356,28 @@ export default {
     if (this.busy || !product || this.data.view !== 'confirm') return;
     this.busy = true;
     this.setData({ view: 'busy', busyText: t.saving });
-    const r = await confirmedUse(this.backend, product.product_id, quantity, this.pendingKey);
+    const r = await confirmedUse(this.backend, product.product_id, quantity, this.pendingKey, this.useSource);
     this.busy = false;
     if (r.ok) {
       const p = r.data.product;
       this.pendingKey = '';
       const where = this.backend.mode === 'SERVER' ? t.serverSaved : t.connLocal;
-      this.setData({ view: 'detail', product: p, busyText: '', message: t.done + ': ' + p.stock_qty + ' ' + p.unit + ' ' + t.remaining,
+      this.setData({ keySelection: '', view: 'detail', product: p, busyText: '', message: t.done + ': ' + p.stock_qty + ' ' + p.unit + ' ' + t.remaining,
         opStatus: 'done', opText: t.opDone + ' · ' + where });
       await this.loadProducts();
+      if (this.useSource === 'aiui_qr') await this.loadQrHistory(p.product_id);
       await this.checkExcel(3);
       return;
     }
     if (r.uncertain) {
-      this.setData({ view: 'pending', busyText: '', pendingText: t.uncertain, message: describeError(r, t),
+      this.setData({ keySelection: '', view: 'pending', busyText: '', pendingText: t.uncertain, message: describeError(r, t),
         opStatus: 'uncertain', opText: t.opUncertain + ' · ' + t.checkStatus });
       await this.refreshConnection();
       return;
     }
     this.pendingKey = '';
     const reason = (r.error && r.error.kind === 'STORAGE') ? t.errStorage : describeError(r, t);
-    this.setData({ view: 'detail', busyText: '', message: reason, opStatus: 'failed', opText: t.opFailed + ' · ' + reason });
+    this.setData({ keySelection: '', view: 'detail', busyText: '', message: reason, opStatus: 'failed', opText: t.opFailed + ' · ' + reason });
   },
 
   async checkPending() {
@@ -291,12 +388,12 @@ export default {
     const result = await reconcilePending(this.backend);
     this.busy = false;
     if (result.state === 'applied') {
-      this.setData({ view: 'detail', product: result.product, busyText: '', message: t.recovered + ': ' + result.product.stock_qty + ' ' + result.product.unit,
+      this.setData({ keySelection: '', view: 'detail', product: result.product, busyText: '', message: t.recovered + ': ' + result.product.stock_qty + ' ' + result.product.unit,
         opStatus: 'done', opText: t.opDone + ' · ' + t.serverSaved });
     } else if (result.state === 'not_applied') {
       this.setData({ busyText: '', pendingText: t.notApplied });
     } else if (result.state === 'none') {
-      this.setData({ view: 'list', busyText: '' });
+      this.setData({ keySelection: '', view: 'list', busyText: '' });
     } else {
       this.setData({ busyText: '', message: describeError(result, t) });
     }
@@ -305,9 +402,15 @@ export default {
   async retryPending() {
     const op = loadPending();
     if (!op || this.busy) return;
+    const product = this.data.products.find((p) => p.product_id === op.productId);
+    if (!product) {
+      this.setData({ message: this.data.t.notApplied });
+      return;
+    }
+    this.useSource = op.source || 'aiui';
     this.pendingKey = op.key; // SAME key: the server applies it at most once
-    this.setData({ view: 'confirm', quantity: op.quantity,
-      product: this.data.products.find((p) => p.product_id === op.productId) || this.data.product });
+    this.setData({ keySelection: '', view: 'confirm', quantity: op.quantity,
+      product });
   },
 
   discardPending() {
@@ -326,7 +429,7 @@ export default {
     if (this.backend.mode !== 'SERVER' || !this.backend.stockCount) { this.setData({ message: t.countNeedServer }); return; }
     if (this.serverUnavailable()) { this.setData({ opStatus: 'failed', opText: t.offlineBlocked, message: t.offlineBlocked }); return; }
     this.countKey = '';
-    this.setData({ view: 'count', countQty: product.stock_qty, countExpected: product.stock_qty, countDiff: '0',
+    this.setData({ keySelection: '', view: 'count', countQty: product.stock_qty, countExpected: product.stock_qty, countDiff: '0',
       message: '', opStatus: '', opText: '', excelLine: '' });
   },
 
@@ -342,22 +445,24 @@ export default {
   cancelCount() {
     if (this.busy) return;
     this.countKey = '';
-    this.setData({ view: 'detail', message: this.data.t.cancelled });
+    this.setData({ keySelection: '', view: 'detail', message: this.data.t.cancelled });
   },
 
   askCountApply() {
     const { t, countQty, countExpected } = this.data;
     if (this.busy) return;
-    if (countQty === countExpected) { this.setData({ view: 'detail', message: t.countNoChange }); return; }
+    if (countQty === countExpected) { this.setData({ keySelection: '', view: 'detail', message: t.countNoChange }); return; }
     if (this.serverUnavailable()) { this.setData({ opStatus: 'failed', opText: t.offlineBlocked, message: t.offlineBlocked }); return; }
     this.countKey = newIdempotencyKey('cnt'); // one key per confirmation screen: double taps reuse it
-    this.setData({ view: 'countConfirm', message: '' });
+    this.keyView = 'countConfirm';
+    this.keyIndex = 0;
+    this.setData({ keySelection: this.data.t.cancel, view: 'countConfirm', message: '' });
   },
 
   cancelCountApply() {
     if (this.busy) return;
     this.countKey = '';
-    this.setData({ view: 'count', message: this.data.t.cancelled });
+    this.setData({ keySelection: '', view: 'count', message: this.data.t.cancelled });
   },
 
   async confirmCount() {
@@ -377,7 +482,7 @@ export default {
       const p = r.data.product;
       const msg = r.data.status === 'no_change' ? t.countNoChange
         : t.countDone + ': ' + (r.data.diff > 0 ? '+' : '') + r.data.diff + ' -> ' + p.stock_qty + ' ' + p.unit;
-      this.setData({ view: 'detail', product: p, busyText: '', message: msg, opStatus: 'done', opText: t.opDone + ' · ' + t.serverSaved + ' · ' + msg });
+      this.setData({ keySelection: '', view: 'detail', product: p, busyText: '', message: msg, opStatus: 'done', opText: t.opDone + ' · ' + t.serverSaved + ' · ' + msg });
       await this.loadProducts();
       await this.loadStatusLine(p.product_id);
       if (r.data.status !== 'no_change') await this.checkExcel(3);
@@ -386,7 +491,7 @@ export default {
     const kind = r.error && r.error.kind;
     if (kind === 'NETWORK' || kind === 'TIMEOUT' || kind === 'BAD_RESPONSE' || r.status >= 500) {
       // keep the key: "check status" asks the server, "retry" resends the SAME key (applied at most once)
-      this.setData({ view: 'countPending', busyText: '', pendingText: t.countUncertain, message: describeError(r, t),
+      this.setData({ keySelection: '', view: 'countPending', busyText: '', pendingText: t.countUncertain, message: describeError(r, t),
         opStatus: 'uncertain', opText: t.opUncertain + ' · ' + t.checkStatus });
       await this.refreshConnection();
       return;
@@ -394,13 +499,13 @@ export default {
     this.countKey = '';
     if (r.error && r.error.code === 'STOCK_CHANGED_SINCE_VIEW' && r.error.details) {
       const now = r.error.details.stock_qty;
-      this.setData({ view: 'count', busyText: '', countExpected: now, countDiff: diffText(this.data.countQty, now),
+      this.setData({ keySelection: '', view: 'count', busyText: '', countExpected: now, countDiff: diffText(this.data.countQty, now),
         product: Object.assign({}, this.data.product, { stock_qty: now }),
         message: t.countStockChanged + ' (' + t.stock + ' ' + now + ')', opStatus: 'failed', opText: t.opFailed + ' · ' + t.countStockChanged });
       return;
     }
     const reason = describeError(r, t);
-    this.setData({ view: 'count', busyText: '', message: reason, opStatus: 'failed', opText: t.opFailed + ' · ' + reason });
+    this.setData({ keySelection: '', view: 'count', busyText: '', message: reason, opStatus: 'failed', opText: t.opFailed + ' · ' + reason });
   },
 
   async checkCountStatus() {
@@ -418,7 +523,7 @@ export default {
 
   async retryCount() {
     if (!this.countKey || this.busy) return;
-    this.setData({ view: 'countConfirm' });
+    this.setData({ keySelection: '', view: 'countConfirm' });
     return this.confirmCount();
   },
 
@@ -454,16 +559,14 @@ export default {
   // ---------------------------------------------------------------- history
   async showHistory() {
     const { t, product } = this.data;
-    this.setData({ view: 'history', busyText: t.loading, history: [] });
+    this.setData({ keySelection: '', view: 'history', busyText: t.loading, history: [] });
     const r = await this.backend.transactions(product ? product.product_id : null);
+    if (this.data.view !== 'history') return;
     if (!r.ok) {
       this.setData({ busyText: '', message: describeError(r, t) });
       return;
     }
-    const history = r.data.items.slice(0, 8).map((x) => ({
-      id: String(x.id),
-      line: shortTime(x.created_at) + '  ' + x.product_id.slice(0, 14) + '  ' + (x.quantity_delta > 0 ? '+' : '') + x.quantity_delta + ' -> ' + x.stock_after,
-    }));
+    const history = r.data.items.slice(0, 8).map(historyRow);
     this.setData({ busyText: '', history });
   },
 
@@ -472,7 +575,14 @@ export default {
     const { t } = this.data;
     if (this.busy) return;
     this.busy = true;
-    this.setData({ view: 'busy', busyText: t.scanQr + '...', message: '', opText: '', opStatus: '' });
+    this.setData({
+      view: 'busy',
+      busyText: t.scanQr + '...',
+      message: '',
+      opStatus: '',
+      opText: '',
+      excelLine: ''
+    });
     let stage = 'camera';
     try {
       const photo = await capturePhoto('wide');
@@ -481,10 +591,10 @@ export default {
       if (codes && codes.length) {
         for (const code of codes) {
           const r = await this.backend.resolveCode(code);
-          if (r.ok && r.data.status === 'matched') { this.busy = false; return this.showProduct(r.data.product); }
+          if (r.ok && r.data.status === 'matched') { this.busy = false; return this.showProduct(r.data.product, 'aiui_qr'); }
         }
         this.busy = false;
-        this.setData({ view: 'list', busyText: '', message: t.noCode + ': ' + codes[0] });
+        this.setData({ keySelection: '', view: 'list', busyText: '', message: t.noCode + ': ' + codes[0] });
         return;
       }
       if (this.backend.mode === 'SERVER') {
@@ -492,13 +602,13 @@ export default {
         this.setData({ busyText: t.uploading });
         const r = await uploadImage('/api/v1/inventory/resolve-image', photo, 'qr');
         this.busy = false;
-        return this.applyResolve(r);
+        return this.applyResolve(r, 'aiui_qr');
       }
       this.busy = false;
-      this.setData({ view: 'list', busyText: '', message: t.noCode });
+      this.setData({ keySelection: '', view: 'list', busyText: '', message: t.noCode });
     } catch (error) {
       this.busy = false;
-      this.setData({ view: 'list', busyText: '', message: stageError(stage, t) + ' (' + String(error && error.message) + ')' });
+      this.setData({ keySelection: '', view: 'list', busyText: '', message: stageError(stage, t) + ' (' + String(error && error.message) + ')' });
     }
   },
 
@@ -519,14 +629,14 @@ export default {
       return this.applyResolve(r);
     } catch (error) {
       this.busy = false;
-      this.setData({ view: 'list', busyText: '', message: stageError(stage, t) + ' (' + String(error && error.message) + ')' });
+      this.setData({ keySelection: '', view: 'list', busyText: '', message: stageError(stage, t) + ' (' + String(error && error.message) + ')' });
     }
   },
 
-  applyResolve(r) {
+  applyResolve(r, useSource = 'aiui') {
     const { t } = this.data;
-    if (!r.ok) { this.setData({ view: 'list', busyText: '', message: describeError(r, t) }); return; }
-    if (r.data.status === 'matched') return this.showProduct(r.data.product);
+    if (!r.ok) { this.setData({ keySelection: '', view: 'list', busyText: '', message: describeError(r, t) }); return; }
+    if (r.data.status === 'matched') return this.showProduct(r.data.product, useSource);
     if (r.data.status === 'candidates' && r.data.candidates.length) {
       // Candidates are never a match: the wearer picks one, then the use still needs its own confirmation.
       const source = r.data.candidate_source || (r.data.candidates[0] && r.data.candidates[0].source) || 'ocr';
@@ -536,11 +646,11 @@ export default {
         reason: c.reason ? String(c.reason).slice(0, 60) : '',
         source: c.source || source,
       }));
-      this.setData({ view: 'candidates', busyText: '', candidates, candidateTitle: source === 'vision' ? t.visionCandidates : t.candidates,
+      this.setData({ keySelection: '', view: 'candidates', busyText: '', candidates, candidateTitle: source === 'vision' ? t.visionCandidates : t.candidates,
         message: source === 'vision' ? t.visionCandidates : t.candidates });
       return;
     }
-    this.setData({ view: 'list', busyText: '', message: t.unrecognized + resolveReason(r.data, t) });
+    this.setData({ keySelection: '', view: 'list', busyText: '', message: t.unrecognized + resolveReason(r.data, t) });
   },
 
   sendFeedback(method, outcome, productId) {
@@ -559,13 +669,25 @@ export default {
     if (this.busy) return;
     if (!speechAvailable()) { this.setData({ message: t.noSpeech }); return; }
     const returnView = this.data.view;
+    this.busy = true;
     this.setData({ busyText: t.listening, message: '', opText: '', opStatus: '' });
-    let text = '';
+    let text;
+    let stop;
     try {
-      text = await recognizeOnce(CONFIG.SPEECH_LANG, 10000);
+      text = await recognizeOnce(CONFIG.SPEECH_LANG, 10000, (cancel) => {
+        stop = cancel;
+        this.stopSpeech = cancel;
+      });
+      if (this.stopSpeech !== stop) return;
     } catch (error) {
+      if (stop && this.stopSpeech !== stop) return;
       this.setData({ busyText: '', message: t.noSpeech + ' (' + String(error && error.message) + ')' });
       return;
+    } finally {
+      if (!stop || this.stopSpeech === stop) {
+        this.stopSpeech = null;
+        this.busy = false;
+      }
     }
     this.setData({ busyText: '', lastHeard: text });
     return this.handleCommandText(text, returnView);
@@ -574,17 +696,52 @@ export default {
   // Also used for typed text in the Simulator and by tests.
   async handleCommandText(text, returnView) {
     const { t } = this.data;
-    if (!text) { this.setData({ message: t.sttEmpty }); return; }
+
+    if (!text) {
+      this.setData({ message: t.sttEmpty });
+      return;
+    }
+
+    // 음성 명령어 공백 제거 및 소문자 변환
+    const command = String(text).toLowerCase().replace(/\s+/g, '');
+
+    // QR코드 및 바코드 촬영
+    if (
+      /(qr|큐알|바코드)/.test(command) &&
+      /(촬영|찍|스캔|인식)/.test(command)
+    ) {
+      return this.scanQr();
+    }
+
+    // 제품 사진 촬영
+    if (
+      /(제품|상품)/.test(command) &&
+      /(촬영|사진|찍|인식)/.test(command)
+    ) {
+      return this.identifyByPhoto();
+    }
+
+    // 기존 변수 및 명령 처리 로직 유지
+    const view = returnView || this.data.view;
+    const product = this.data.product;
+    const pendingKey = this.pendingKey;
     let cmd;
+    
     if (this.backend.mode === 'SERVER' && this.backend.parseCommand) {
       const r = await this.backend.parseCommand(text);
       cmd = r.ok ? r.data : parseCommand(text, this.data.products);
     } else {
       cmd = parseCommand(text, this.data.products);
     }
-    const view = returnView || this.data.view;
+    if (this.busy || this.data.view !== view || this.data.product?.product_id !== product?.product_id
+      || this.pendingKey !== pendingKey) return;
     if (cmd.intent === 'confirm') { if (view === 'confirm') return this.confirmUse(); this.setData({ message: t.heard + ': ' + text }); return; }
     if (cmd.intent === 'cancel') { if (view === 'confirm') return this.cancelUse(); return this.goBack(); }
+    if (view === 'detail' && cmd.intent === 'use' && product &&
+      (!cmd.product || cmd.product.product_id === product.product_id)) {
+      this.askUse(cmd.quantity || 1);
+      return;
+    }
     if (cmd.product && cmd.intent === 'use') {
       await this.showProduct(cmd.product);
       this.askUse(cmd.quantity || 1);
@@ -603,15 +760,16 @@ export default {
       <text class="title">{{t.inventory}}</text>
       <text class="mode">{{modeText}}</text>
     </view>
+    <text class="label" ink:if="{{keySelection}}">› {{keySelection}}</text>
     <button class="act small" ink:if="{{mode === 'SERVER' && connState !== 'CONNECTED' && view !== 'busy'}}" bindtap="recheck">{{t.recheck}}</button>
 
     <view class="body" ink:if="{{view === 'list'}}">
+      <button class="act" bindtap="scanQr">{{t.scanQr}}</button>
       <text class="label">{{t.products}}</text>
       <scroll-view class="list" scroll-y="true">
         <button ink:for="{{products}}" class="row" data-id="{{item.product_id}}" bindtap="selectProduct">{{item.product_name}} · {{item.stock_qty}} {{item.unit}}</button>
       </scroll-view>
       <view class="actions">
-        <button class="act" bindtap="scanQr">{{t.scanQr}}</button>
         <button class="act" bindtap="identifyByPhoto">{{t.photoId}}</button>
         <button class="act" bindtap="voiceCommand">{{t.voice}}</button>
         <button class="act" bindtap="loadProducts">{{t.refresh}}</button>
@@ -627,6 +785,8 @@ export default {
         <text class="qty">{{product.stock_qty}}</text>
         <text class="unit">{{product.unit}}</text>
       </view>
+      <text class="label" ink:if="{{qrHistory.length}}">{{t.history}}</text>
+      <text ink:for="{{qrHistory}}" ink:key="id" class="label">{{item.line}}</text>
       <view class="actions">
         <button class="act primary" bindtap="askUseOne">{{t.useOne}}</button>
         <button class="act" bindtap="voiceCommand">{{t.voice}}</button>
@@ -660,8 +820,8 @@ export default {
       <text class="name">{{t.countConfirmQ}}</text>
       <text class="meta">{{product.product_name}}: {{countExpected}} -> {{countQty}} ({{countDiff}}) {{product.unit}}</text>
       <view class="actions">
-        <button class="act primary" bindtap="confirmCount">{{t.confirm}}</button>
         <button class="act" bindtap="cancelCountApply">{{t.cancel}}</button>
+        <button class="act primary" bindtap="confirmCount">{{t.confirm}}</button>
       </view>
     </view>
 
@@ -679,8 +839,8 @@ export default {
       <text class="meta">{{product.product_name}} x {{quantity}} {{product.unit}}</text>
       <text class="meta">{{t.stock}} {{product.stock_qty}} {{product.unit}}</text>
       <view class="actions">
-        <button class="act primary" bindtap="confirmUse">{{t.confirm}}</button>
         <button class="act" bindtap="cancelUse">{{t.cancel}}</button>
+        <button class="act primary" bindtap="confirmUse">{{t.confirm}}</button>
         <button class="act" bindtap="voiceCommand">{{t.voice}}</button>
       </view>
     </view>
@@ -712,7 +872,7 @@ export default {
         <text ink:for="{{history}}" class="line">{{item.line}}</text>
       </scroll-view>
       <view class="actions">
-        <button class="act" bindtap="goBack">{{t.back}}</button>
+        <button class="act" bindtap="closeHistory">{{t.back}}</button>
       </view>
     </view>
 

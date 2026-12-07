@@ -23,6 +23,7 @@ export default {
     connState: 'CHECKING',
     lines: [],
     keyLog: '',
+    inputLog: '',
     showSample: false,
     busyText: '',
   },
@@ -30,6 +31,7 @@ export default {
   onLoad() {
     this.busy = false;
     this.keys = [];
+    this.inputs = [];
     this.backArmedAt = 0;
     this.lineSeq = 0;
     this.setData({ t: strings() });
@@ -171,13 +173,22 @@ export default {
 
   displayBad() { return this.displayVerdict(false); },
 
+  recordInput(text) {
+    this.inputs = this.inputs.concat(text).slice(-4);
+    this.setData({ inputLog: this.inputs.join(' · ') });
+  },
+
+  testTap() { this.recordInput('tap'); },
+
   onKeyDown(event) {
     if (!event || !event.code) return;
+    this.recordInput('DOWN ' + event.code);
     this.keys = this.keys.concat([event.code]).slice(-12);
     this.setData({ keyLog: this.keys.join(' ') });
   },
 
   onKeyUp(event) {
+    if (event && event.code) this.recordInput('UP ' + event.code);
     if (event && event.code === 'Backspace') {
       const now = Date.now();
       if (now - this.backArmedAt > 3000) {
@@ -191,7 +202,7 @@ export default {
 
   async saveKeys() {
     const { t } = this.data;
-    const saved = await this.report('keys', this.keys.length ? 'ok' : 'partial', { codes: this.keys });
+    const saved = await this.report('keys', this.keys.length ? 'ok' : 'partial', { codes: this.keys, sequence: this.inputs });
     this.addLine(t.diagKeys + ': ' + (this.keys.join(' ') || '-') + ' · ' + saved);
   },
 };
@@ -204,6 +215,8 @@ export default {
       <text class="mode">{{connText}}</text>
     </view>
 
+    <text class="label">{{t.diagKeyHint}}: {{inputLog}}</text>
+
     <view class="body" ink:if="{{showSample}}">
       <text class="name">{{t.diagSample}}</text>
       <view class="stock">
@@ -212,21 +225,21 @@ export default {
         <text class="unit">ea</text>
       </view>
       <view class="actions">
-        <button class="act primary" bindtap="displayOk">{{t.diagLooksOk}}</button>
-        <button class="act" bindtap="displayBad">{{t.diagLooksBad}}</button>
+        <button tabindex="1" class="act primary" bindtap="displayOk">{{t.diagLooksOk}}</button>
+        <button tabindex="2" class="act" bindtap="displayBad">{{t.diagLooksBad}}</button>
       </view>
     </view>
 
     <view class="body" ink:else>
       <view class="actions">
-        <button class="act" bindtap="checkConn">{{t.diagConn}}</button>
-        <button class="act" bindtap="checkCamera">{{t.diagCamera}}</button>
-        <button class="act" bindtap="checkSpeech">{{t.diagSpeech}}</button>
-        <button class="act" bindtap="checkAi">{{t.diagAi}}</button>
-        <button class="act" bindtap="showDisplay">{{t.diagDisplay}}</button>
-        <button class="act" bindtap="saveKeys">{{t.diagKeys}}</button>
+        <button tabindex="3" class="act" bindtap="testTap">{{t.diagTapTest}}</button>
+        <button tabindex="4" class="act" bindtap="checkConn">{{t.diagConn}}</button>
+        <button tabindex="5" class="act" bindtap="checkCamera">{{t.diagCamera}}</button>
+        <button tabindex="6" class="act" bindtap="checkSpeech">{{t.diagSpeech}}</button>
+        <button tabindex="7" class="act" bindtap="checkAi">{{t.diagAi}}</button>
+        <button tabindex="8" class="act" bindtap="showDisplay">{{t.diagDisplay}}</button>
+        <button tabindex="9" class="act" bindtap="saveKeys">{{t.diagKeys}}</button>
       </view>
-      <text class="label">{{t.diagKeyHint}}: {{keyLog}}</text>
       <scroll-view class="list" scroll-y="true">
         <text ink:for="{{lines}}" class="line">{{item.text}}</text>
       </scroll-view>

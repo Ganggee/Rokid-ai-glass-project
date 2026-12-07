@@ -11,6 +11,7 @@ import { CONFIG } from '../../lib/config.js';
 import { capturePhoto, detectCodesOnDevice, recognizeOnce, speakText, speechAvailable } from '../../lib/device.js';
 import { agentClient, sessionId, statusLabel, transportError } from '../../lib/agent-client.js';
 import { strings } from '../../lib/i18n.js';
+import { acceptEnter, stepSelection } from '../../lib/glass-keys.js';
 
 // SpeechRecognition failure -> stt_status sent to the server (the server answers STT_* without calling the model)
 function sttStatus(error) {
@@ -39,6 +40,7 @@ export default {
     confirmation: null,
     action: null,
     options: [],
+    keySelection: '',
   },
 
   onLoad() {
@@ -54,7 +56,7 @@ export default {
 
   // clear the previous result before every new action, so an old message is never read as the new outcome
   reset(view, statusText) {
-    this.setData({ view, statusText: statusText || '', message: '', errorCode: '', demo: false, options: [] });
+    this.setData({ view, statusText: statusText || '', message: '', errorCode: '', demo: false, options: [], keySelection: '' });
   },
 
   fail(code, text) {
@@ -73,11 +75,17 @@ export default {
       stt = { status: 'unavailable', error: 'SPEECH_UNAVAILABLE' };
     } else {
       try {
-        text = await recognizeOnce(CONFIG.SPEECH_LANG, 10000);
+        text = await recognizeOnce(CONFIG.SPEECH_LANG, 10000, (stop) => { this.stopSpeech = stop; });
         if (!text) stt = { status: 'empty' };
       } catch (error) {
+        if (String((error && error.message) || '') === 'SPEECH_CANCELLED') {
+          this.stopSpeech = null;
+          this.setData({ view: 'idle', statusText: '', message: t.agHint });
+          return;
+        }
         stt = sttStatus(error);
       }
+      this.stopSpeech = null;
     }
     if (stt.status !== 'ok') {
       // shown locally and also logged by the server as STT_* (no model call, never "AI did not understand")
@@ -199,11 +207,49 @@ export default {
     this.handle(r);
   },
 
+  // RV101 touchpad/keys (documented key-up codes, same pattern as the other pages): Up/Down select, Enter runs,
+  // Backspace = cancel the pending confirmation / capture, or stop listening. On a confirmation, Cancel is first.
+  keyOptions() {
+    const { t, view, options } = this.data;
+    const talk = [[t.agTalk, 'talk'], [t.agNew, 'newChat']];
+    if (view === 'confirm') return [[t.agCancelBtn, 'cancel'], [t.agConfirmBtn, 'confirm'], ...talk];
+    if (view === 'capture') return [[t.agCaptureBtn, 'capture'], [t.agCancelBtn, 'cancel'], ...talk];
+    if (view === 'clarify') return [...options.map((o) => [o.label, 'pick', { label: o.label }]), ...talk];
+    if (['thinking', 'uploading', 'listening'].includes(view)) return [];
+    return talk;
+  },
+
+  onKeyUp(event) {
+    if (!event) return;
+    const { code } = event;
+    if (code === 'Backspace') {
+      event.preventDefault();
+      if (this.stopSpeech) { const stop = this.stopSpeech; this.stopSpeech = null; stop(); return; }
+      if (!this.busy && (this.data.view === 'confirm' || this.data.view === 'capture')) return this.cancel();
+      return;
+    }
+    if (!['ArrowUp', 'ArrowDown', 'Enter'].includes(code)) return;
+    event.preventDefault();
+    if (this.busy) return;
+    const opts = this.keyOptions();
+    if (!opts.length) return;
+    const view = this.data.view;
+    const active = this.keyView === view && this.data.keySelection ? this.keyIndex : 0;
+    this.keyIndex = code === 'Enter' ? Math.min(active, opts.length - 1)
+      : stepSelection(active, code === 'ArrowUp' ? -1 : 1, opts.length);
+    this.keyView = view;
+    const [label, method, arg] = opts[this.keyIndex];
+    this.setData({ keySelection: label });
+    if (code === 'Enter' && acceptEnter(this)) return this[method](arg);
+  },
+
+  onHide() { if (this.stopSpeech) { const stop = this.stopSpeech; this.stopSpeech = null; stop(); } },
+
   newChat() {
     if (this.busy) return;
     this.session = sessionId(true);
     this.setData({ view: 'idle', heard: '', statusText: '', message: this.data.t.agHint, errorCode: '', demo: false,
-      confirmation: null, action: null, options: [] });
+      confirmation: null, action: null, options: [], keySelection: '' });
   },
 };
 </script>
@@ -216,20 +262,21 @@ export default {
     <text class="heard" ink:if="{{heard}}">{{t.agHeard}}: {{heard}}</text>
     <text class="msg" ink:if="{{message}}">{{message}}</text>
     <text class="code" ink:if="{{errorCode}}">[{{errorCode}}]</text>
+    <text class="heard" ink:if="{{keySelection}}">› {{keySelection}}</text>
     <view class="row" ink:if="{{view === 'confirm'}}">
-      <button class="act" bindtap="cancel">{{t.agCancelBtn}}</button>
-      <button class="act" bindtap="confirm">{{t.agConfirmBtn}}</button>
+      <button tabindex="1" class="act" bindtap="cancel">{{t.agCancelBtn}}</button>
+      <button tabindex="2" class="act" bindtap="confirm">{{t.agConfirmBtn}}</button>
     </view>
     <view class="row" ink:if="{{view === 'capture'}}">
-      <button class="act" bindtap="capture">{{t.agCaptureBtn}}</button>
-      <button class="act" bindtap="cancel">{{t.agCancelBtn}}</button>
+      <button tabindex="1" class="act" bindtap="capture">{{t.agCaptureBtn}}</button>
+      <button tabindex="2" class="act" bindtap="cancel">{{t.agCancelBtn}}</button>
     </view>
     <view class="col" ink:if="{{view === 'clarify' && options.length}}">
-      <button class="act" ink:for="{{options}}" data-label="{{item.label}}" bindtap="pick">{{item.label}}</button>
+      <button tabindex="{{10 + index}}" class="act" ink:for="{{options}}" data-label="{{item.label}}" bindtap="pick">{{item.label}}</button>
     </view>
     <view class="row" ink:if="{{view !== 'thinking' && view !== 'uploading' && view !== 'listening'}}">
-      <button class="item" bindtap="talk">{{t.agTalk}}</button>
-      <button class="act" bindtap="newChat">{{t.agNew}}</button>
+      <button tabindex="30" class="item" bindtap="talk">{{t.agTalk}}</button>
+      <button tabindex="31" class="act" bindtap="newChat">{{t.agNew}}</button>
     </view>
   </view>
 </page>
