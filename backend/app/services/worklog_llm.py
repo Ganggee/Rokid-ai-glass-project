@@ -79,6 +79,16 @@ def call_provider(settings, transcript: str, base: dict[str, Any]) -> tuple[str,
     if settings.worklog_llm_provider == "mock":
         return "ok", settings.worklog_llm_mock_json or "{}"
     prompt = user_prompt(transcript, base)
+    if settings.worklog_llm_provider == "gemini":  # reply is grounded by ground() exactly like other providers
+        from ..agent.llm.feature_calls import gemini_text
+
+        st_, text_ = gemini_text("worklog", settings, api_key=settings.worklog_llm_api_key,
+                                 model=settings.worklog_llm_model, timeout=settings.worklog_llm_timeout_seconds,
+                                 system=SYSTEM, user=prompt)
+        if st_ == "ok":
+            return "ok", text_
+        return ("model_unavailable" if st_ in ("auth_failed", "model_unavailable", "not_configured")
+                else "timeout" if st_ == "timeout" else "provider_error"), None
     try:
         if settings.worklog_llm_provider == "anthropic":
             out = _post(settings.worklog_llm_api_url or "https://api.anthropic.com/v1/messages",
@@ -197,6 +207,8 @@ def refine(conn: sqlite3.Connection, settings, base: dict[str, Any], transcript:
            llm_text: str | None, user_fields: dict[str, Any]) -> dict[str, Any]:
     if mode == "device_llm":
         st, text, source = ("ok", llm_text, "device_llm") if llm_text else ("disabled", None, "device_llm")
+    elif mode == "agent_llm":  # JSON produced by the server agent's provider (agent/tools/worklog.py); same grounding
+        st, text, source = ("ok", llm_text, f"agent_llm:{settings.llm_provider}") if llm_text else ("disabled", None, "agent_llm")
     else:
         st, text = call_provider(settings, transcript, base)
         source = f"llm:{settings.worklog_llm_provider}"
@@ -216,7 +228,8 @@ def refine(conn: sqlite3.Connection, settings, base: dict[str, Any], transcript:
         fallback["warnings"].extend(warnings)
         return fallback
     res = {**base, **g, "structure_source": source, "warnings": list(base["warnings"]) + warnings,
-           "is_demo": bool(base["is_demo"] or settings.worklog_llm_provider == "mock" and mode != "device_llm")}
+           "is_demo": bool(base["is_demo"] or (settings.worklog_llm_provider == "mock" and mode not in ("device_llm", "agent_llm"))
+                          or (mode == "agent_llm" and settings.llm_provider == "mock"))}
     if not settings.worklog_rules_mark_done and res["actions_completed"]:  # same rule as the parser: the person decides
         res["actions_unclear"] = list(res["actions_unclear"]) + [x for x in res["actions_completed"]
                                                                  if x not in res["actions_unclear"]]

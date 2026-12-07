@@ -397,6 +397,23 @@ def recognize_external(conn: sqlite3.Connection, settings, image_bytes: bytes) -
     if settings.food_vision_provider == "mock":
         return {"status": "ok", "text": settings.food_vision_mock_json or '{"foods": []}', "latency_ms": 0,
                 "error": None, "is_demo": True}
+    if settings.food_vision_provider == "gemini":  # reply validated by validate_reply() like any provider
+        from ..agent.llm.feature_calls import gemini_text
+
+        try:
+            jpeg, _, _ = vision_jpeg(image_bytes, settings.food_vision_image_max_side)
+        except (OSError, ValueError) as exc:
+            return {"status": "provider_error", "text": None, "latency_ms": 0, "error": type(exc).__name__, "is_demo": False}
+        st_, text_ = gemini_text("food_vision", settings, api_key=settings.food_vision_api_key,
+                                 model=settings.food_vision_model, timeout=settings.food_vision_timeout_seconds,
+                                 system="", user=build_prompt(conn), image_jpeg=jpeg)
+        ms = int((time.monotonic() - t0) * 1000)
+        if st_ != "ok":
+            mapped = {"not_configured": "disabled", "bad_request": "prompt_error", "network": "provider_error",
+                      "rate_limited": "provider_error", "bad_response": "provider_error", "blocked": "refused",
+                      "unsupported": "image_unsupported"}.get(st_, st_)
+            return {"status": mapped, "text": None, "latency_ms": ms, "error": st_, "is_demo": False}
+        return {"status": "ok", "text": text_, "latency_ms": ms, "error": None, "is_demo": False}
     try:
         jpeg, _, _ = vision_jpeg(image_bytes, settings.food_vision_image_max_side)
         text = _call(settings, jpeg, build_prompt(conn))

@@ -44,7 +44,7 @@ export const localInventory = {
     const p = state.products.find((x) => x.product_id === productId);
     return p ? ok(p) : fail('HTTP', 'Product not found', { code: 'PRODUCT_NOT_FOUND' });
   },
-  async use(productId, quantity, key) {
+  async use(productId, quantity, key, source = 'aiui') {
     const { state } = loadLocal();
     if (state.appliedKeys[key]) {
       const p = state.products.find((x) => x.product_id === productId);
@@ -54,7 +54,7 @@ export const localInventory = {
     if (!p) return fail('HTTP', 'Product not found', { code: 'PRODUCT_NOT_FOUND' });
     if (p.stock_qty < quantity) return fail('HTTP', 'Insufficient stock', { code: 'INSUFFICIENT_STOCK' });
     const tx = { id: state.transactions.length + 1, product_id: productId, tx_type: 'use', quantity_delta: -quantity,
-      stock_before: p.stock_qty, stock_after: p.stock_qty - quantity, idempotency_key: key, created_at: new Date().toISOString() };
+      stock_before: p.stock_qty, stock_after: p.stock_qty - quantity, idempotency_key: key, source, created_at: new Date().toISOString() };
     const next = JSON.parse(JSON.stringify(state));
     const np = next.products.find((x) => x.product_id === productId);
     np.stock_qty -= quantity;
@@ -91,10 +91,10 @@ export const serverInventory = {
     return r;
   },
   async get(productId) { return request(base + '/products/' + encodeURIComponent(productId)); },
-  async use(productId, quantity, key) {
+  async use(productId, quantity, key, source = 'aiui') {
     return request(base + '/use', { method: 'POST', json: {
       product_id: productId, quantity, idempotency_key: key, confirmed: true,
-      client_timestamp: new Date().toISOString(), source: 'aiui' } });
+      client_timestamp: new Date().toISOString(), source } });
   },
   async transactions(productId) {
     return request(base + '/transactions?limit=20' + (productId ? '&product_id=' + encodeURIComponent(productId) : ''));
@@ -128,12 +128,12 @@ export function clearPending() { return remove(KEYS.pending); }
 // Perform a confirmed use with crash/network-safe semantics.
 // Returns { ok, data, error, uncertain } — uncertain=true means the server may or
 // may not have applied it; the pending journal is kept for a status check.
-export async function confirmedUse(backend, productId, quantity, key) {
-  const journal = savePending({ key, productId, quantity, at: new Date().toISOString(), mode: backend.mode });
+export async function confirmedUse(backend, productId, quantity, key, source = 'aiui') {
+  const journal = savePending({ key, productId, quantity, source, at: new Date().toISOString(), mode: backend.mode });
   if (!journal.ok && backend.mode === 'SERVER') {
     return fail('STORAGE', 'Cannot write pending-operation journal: ' + journal.error);
   }
-  const r = await backend.use(productId, quantity, key);
+  const r = await backend.use(productId, quantity, key, source);
   if (r.ok) { clearPending(); return r; }
   const kind = r.error && r.error.kind;
   if (kind === 'NETWORK' || kind === 'TIMEOUT' || kind === 'BAD_RESPONSE' || (r.status >= 500)) {

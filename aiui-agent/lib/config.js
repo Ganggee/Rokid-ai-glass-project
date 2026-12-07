@@ -21,4 +21,6 @@ export const CONFIG = {
   // server has FOOD_VISION_PROVIDER set), then manual labels. 'server' skips the on-device model; 'off' = manual.
   FOOD_VISION_MODE: 'auto', // 'auto' | 'server' | 'off'
   FOOD_VISION_TIMEOUT_MS: 30000,
+  // LLM agent page: server-side Gemini call(s) + tools; longer than a plain API call
+  AGENT_TIMEOUT_MS: 45000,
 };

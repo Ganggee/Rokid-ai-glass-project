@@ -224,7 +224,7 @@ def structure_preview(conn, settings, wid: str, *, mode: str = "rules", llm_text
                                     work_date_source=r["work_date_source"], photo_ids=photo_ids,
                                     is_demo=bool(r["is_demo"]), mark_done=settings.worklog_rules_mark_done)
     preview = base
-    if mode in ("llm", "auto", "device_llm"):
+    if mode in ("llm", "auto", "device_llm", "agent_llm"):
         from . import worklog_llm
 
         preview = worklog_llm.refine(conn, settings, base, text, mode=mode, llm_text=llm_text,

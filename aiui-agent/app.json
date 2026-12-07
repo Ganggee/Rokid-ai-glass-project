@@ -1,6 +1,7 @@
 {
   "pages": [
     "pages/index/index",
+    "pages/agent/agent",
     "pages/inventory/inventory",
     "pages/meal/meal",
     "pages/diary/diary",

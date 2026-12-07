@@ -20,9 +20,15 @@ export async function task3Scenarios(ctx) {
     await check('TASK3 home lists the device user guide; existing menus kept', async () => {
       const rt = makeRuntime();
       const p = await openPage(ws, HOME, rt);
-      for (const m of ['openInventory', 'openMeal', 'openDiary', 'openGuide', 'openWorklog']) await p.call(m);
-      assert(rt.state.navigation.join(',') === '/pages/inventory/inventory,/pages/meal/meal,/pages/diary/diary,/pages/guide/guide,/pages/worklog/worklog',
-        'menus: ' + rt.state.navigation.join(','));
+      for (let i = 0; i < 6; i++) {
+        await p.call('activate');
+        await p.call('onShow');
+        await p.call('next');
+      }
+      assert(rt.state.navigation.join(',') === [
+        '/pages/inventory/inventory', '/pages/inventory/inventory?focus=qr', '/pages/meal/meal',
+        '/pages/diary/diary', '/pages/guide/guide', '/pages/worklog/worklog',
+      ].join(','), 'menus: ' + rt.state.navigation.join(','));
     });
 
     await check('TASK3 E2E: product -> voice question -> manual search -> page-cited steps -> next / prev / repeat (TTS) / source', async () => {

@@ -100,7 +100,7 @@ def test_v2_database_is_migrated_additively(tmp_path):
     from backend.app.db import connect, init_db
     from backend.app import models
 
-    old_models = subprocess.run(["git", "show", "8018690:backend/app/models.py"], capture_output=True, text=True,
+    old_models = subprocess.run(["git", "show", "8018690:backend/app/models.py"], capture_output=True, text=True, encoding="utf-8",
                                 cwd=str(__import__("pathlib").Path(__file__).resolve().parents[2]))
     if old_models.returncode != 0:
         import pytest
@@ -134,7 +134,7 @@ def test_earliest_v1_database_gets_meal_detected_regions(tmp_path):
 
     from backend.app.db import connect, init_db
 
-    old = subprocess.run(["git", "show", "768faa0:backend/app/models.py"], capture_output=True, text=True,
+    old = subprocess.run(["git", "show", "768faa0:backend/app/models.py"], capture_output=True, text=True, encoding="utf-8",
                          cwd=str(__import__("pathlib").Path(__file__).resolve().parents[2]))
     if old.returncode != 0:
         import pytest
@@ -160,7 +160,7 @@ def test_first_v2_excel_exports_layout_is_rebuilt_and_export_works(tmp_path):
     from backend.app.db import connect, init_db
     from backend.app.services import excel_sync as xs
 
-    old = subprocess.run(["git", "show", "7037086:backend/app/models.py"], capture_output=True, text=True,
+    old = subprocess.run(["git", "show", "7037086:backend/app/models.py"], capture_output=True, text=True, encoding="utf-8",
                          cwd=str(__import__("pathlib").Path(__file__).resolve().parents[2]))
     if old.returncode != 0:
         pytest.skip("git history not available")

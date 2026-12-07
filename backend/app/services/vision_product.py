@@ -118,6 +118,15 @@ def suggest(conn: sqlite3.Connection, image_bytes: bytes, settings) -> dict[str,
     try:
         if settings.vision_provider == "mock":
             text = settings.vision_mock_json or '{"candidates": []}'
+        elif settings.vision_provider == "gemini":  # candidates are still checked against the DB by parse_reply()
+            from ..agent.llm.feature_calls import gemini_text
+
+            jpeg = base64.b64decode(_jpeg_b64(image_bytes))
+            st_, text = gemini_text("vision", settings, api_key=settings.vision_api_key, model=settings.vision_model,
+                                    timeout=settings.vision_timeout_seconds, system="",
+                                    user=_prompt(_catalog(conn)), image_jpeg=jpeg)
+            if st_ != "ok":
+                return {**st, "candidates": [], "ignored_ids": [], "error": st_}
         else:
             text = _call_anthropic(settings, image_bytes, _prompt(_catalog(conn)))
     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:

@@ -1,0 +1,2 @@
+product_id,product_name,category,stock_qty,unit,barcode,qr_value,lot_no,expiration_date,location,aliases
+NW400-DEMO,NW400 Fundus Camera (DEMO),FUNDUS_CAMERA,12,ea,0880000000004,NW400-DEMO,DEMO-LOT-D,2029-12-31,Demo cabinet C,NW400;nw 400;엔더블유400;엔더블유 사백;안저카메라;안저 카메라;무산동 안저카메라

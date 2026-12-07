@@ -186,14 +186,22 @@ export default {
   // ---------------------------------------------------------------- voice / text
   async voice() {
     const { t } = this.data;
-    if (this.busy) return;
+    if (this.busy || this.listening) return;
     if (!speechAvailable()) { this.setData({ message: t.noSpeech + ' · ' + t.wlText }); return; }
+    const view = this.data.view;
+    this.listening = true;
     this.setData({ busyText: t.listening, message: '' });
     let text = '';
     try {
       text = await recognizeOnce(CONFIG.SPEECH_LANG, 15000);
     } catch (error) {
       this.setData({ busyText: '', message: t.noSpeech + ' (' + String(error && error.message) + ') · ' + t.wlText });
+      return;
+    } finally {
+      this.listening = false;
+    }
+    if (this.data.view !== view) {
+      this.setData({ busyText: '' });
       return;
     }
     this.setData({ busyText: '' });
@@ -434,8 +442,8 @@ export default {
 
     <view class="body" ink:if="{{view === 'home'}}">
       <view class="actions">
-        <button class="act primary" bindtap="newLog">{{t.wlNew}}</button>
-        <button class="act" bindtap="openList">{{t.wlList}}</button>
+        <button tabindex="1" class="act primary" bindtap="newLog">{{t.wlNew}}</button>
+        <button tabindex="2" class="act" bindtap="openList">{{t.wlList}}</button>
       </view>
     </view>
 
@@ -443,14 +451,14 @@ export default {
       <text class="line">{{photoLine}}</text>
       <text class="line" ink:if="{{sttLine}}">{{sttLine}}</text>
       <view class="actions">
-        <button class="act" bindtap="takePhoto">{{t.wlPhoto}}</button>
-        <button class="act primary" bindtap="voice">{{t.wlVoice}}</button>
-        <button class="act" bindtap="openText">{{t.wlText}}</button>
-        <button class="act" ink:if="{{transcript}}" bindtap="tidy">{{t.wlTidy}}</button>
-        <button class="act" ink:if="{{transcript && aiAvailable}}" bindtap="tidyAi">{{t.wlTidyAi}}</button>
-        <button class="act" ink:if="{{transcript && photoCount > 0 && photoAiAvailable}}" bindtap="tidyPhotoAi">{{t.wlTidyPhotoAi}}</button>
-        <button class="act" bindtap="uploadLast" ink:if="{{uploadFailed}}">{{t.wlRetryUpload}}</button>
-        <button class="act" bindtap="discard">{{t.wlDiscard}}</button>
+        <button tabindex="3" class="act" bindtap="takePhoto">{{t.wlPhoto}}</button>
+        <button tabindex="4" class="act primary" bindtap="voice">{{t.wlVoice}}</button>
+        <button tabindex="5" class="act" bindtap="openText">{{t.wlText}}</button>
+        <button tabindex="6" class="act" ink:if="{{transcript}}" bindtap="tidy">{{t.wlTidy}}</button>
+        <button tabindex="7" class="act" ink:if="{{transcript && aiAvailable}}" bindtap="tidyAi">{{t.wlTidyAi}}</button>
+        <button tabindex="8" class="act" ink:if="{{transcript && photoCount > 0 && photoAiAvailable}}" bindtap="tidyPhotoAi">{{t.wlTidyPhotoAi}}</button>
+        <button tabindex="9" class="act" bindtap="uploadLast" ink:if="{{uploadFailed}}">{{t.wlRetryUpload}}</button>
+        <button tabindex="10" class="act" bindtap="discard">{{t.wlDiscard}}</button>
       </view>
     </view>
 
@@ -458,17 +466,17 @@ export default {
       <text class="label">{{t.wlHeard}}</text>
       <text class="name">{{heardText}}</text>
       <view class="actions">
-        <button class="act primary" bindtap="useHeard">{{t.wlUse}}</button>
-        <button class="act" bindtap="voice">{{t.wlSayAgain}}</button>
-        <button class="act" bindtap="editHeard">{{t.wlEditText}}</button>
+        <button tabindex="11" class="act primary" bindtap="useHeard">{{t.wlUse}}</button>
+        <button tabindex="12" class="act" bindtap="voice">{{t.wlSayAgain}}</button>
+        <button tabindex="13" class="act" bindtap="editHeard">{{t.wlEditText}}</button>
       </view>
     </view>
 
     <view class="body" ink:elif="{{view === 'text'}}">
-      <textarea class="input" value="{{draftText}}" placeholder="{{t.wlTextHint}}" maxLength="2000" bindinput="onTextInput" />
+      <textarea tabindex="14" class="input" value="{{draftText}}" placeholder="{{t.wlTextHint}}" maxLength="2000" bindinput="onTextInput" />
       <view class="actions">
-        <button class="act primary" bindtap="useText">{{t.wlUse}}</button>
-        <button class="act" bindtap="goCompose">{{t.cancel}}</button>
+        <button tabindex="15" class="act primary" bindtap="useText">{{t.wlUse}}</button>
+        <button tabindex="16" class="act" bindtap="goCompose">{{t.cancel}}</button>
       </view>
     </view>
 
@@ -476,12 +484,12 @@ export default {
       <text class="label">{{stepTitle}}</text>
       <scroll-view class="list" scroll-y="true">
         <text ink:for="{{step.lines}}" class="line">{{item}}</text>
-        <button ink:for="{{step.items}}" class="row" data-id="{{item.id}}" bindtap="openItem">{{item.text}}</button>
+        <button tabindex="{{100 + index}}" ink:for="{{step.items}}" class="row" data-id="{{item.id}}" bindtap="openItem">{{item.text}}</button>
       </scroll-view>
       <view class="actions">
-        <button class="act primary" bindtap="nextStep">{{t.wlNext}}</button>
-        <button class="act" ink:if="{{stepIndex > 0}}" bindtap="prevStep">{{t.wlPrev}}</button>
-        <button class="act" bindtap="goCompose">{{t.back}}</button>
+        <button tabindex="17" class="act primary" bindtap="nextStep">{{t.wlNext}}</button>
+        <button tabindex="18" class="act" ink:if="{{stepIndex > 0}}" bindtap="prevStep">{{t.wlPrev}}</button>
+        <button tabindex="19" class="act" bindtap="goCompose">{{t.back}}</button>
       </view>
     </view>
 
@@ -489,11 +497,11 @@ export default {
       <text class="label">{{t.wlItemQ}}</text>
       <text class="name">{{itemText}}</text>
       <view class="actions">
-        <button class="act" data-to="observations" bindtap="moveTo">{{t.wlToObs}}</button>
-        <button class="act" ink:if="{{!itemFromPhoto}}" data-to="actions_completed" bindtap="moveTo">{{t.wlToDone}}</button>
-        <button class="act" ink:if="{{!itemFromPhoto}}" data-to="follow_up_actions" bindtap="moveTo">{{t.wlToTodo}}</button>
-        <button class="act" ink:if="{{!itemFromPhoto}}" data-to="actions_unclear" bindtap="moveTo">{{t.wlToUnclear}}</button>
-        <button class="act" data-to="delete" bindtap="moveTo">{{t.wlDelete}}</button>
+        <button tabindex="20" class="act" data-to="observations" bindtap="moveTo">{{t.wlToObs}}</button>
+        <button tabindex="21" class="act" ink:if="{{!itemFromPhoto}}" data-to="actions_completed" bindtap="moveTo">{{t.wlToDone}}</button>
+        <button tabindex="22" class="act" ink:if="{{!itemFromPhoto}}" data-to="follow_up_actions" bindtap="moveTo">{{t.wlToTodo}}</button>
+        <button tabindex="23" class="act" ink:if="{{!itemFromPhoto}}" data-to="actions_unclear" bindtap="moveTo">{{t.wlToUnclear}}</button>
+        <button tabindex="24" class="act" data-to="delete" bindtap="moveTo">{{t.wlDelete}}</button>
       </view>
     </view>
 
@@ -501,39 +509,39 @@ export default {
       <text class="name">{{t.wlSaveQ}}</text>
       <text class="line">{{t.wlPhotos}} {{photoCount}} {{t.wlAttached}} · {{t.wlDraft}}</text>
       <view class="actions">
-        <button class="act primary" bindtap="save">{{t.wlSave}}</button>
-        <button class="act" bindtap="keepEditing">{{t.wlKeepEditing}}</button>
-        <button class="act" bindtap="discard">{{t.wlDiscard}}</button>
+        <button tabindex="25" class="act primary" bindtap="save">{{t.wlSave}}</button>
+        <button tabindex="26" class="act" bindtap="keepEditing">{{t.wlKeepEditing}}</button>
+        <button tabindex="27" class="act" bindtap="discard">{{t.wlDiscard}}</button>
       </view>
     </view>
 
     <view class="body" ink:elif="{{view === 'saved'}}">
       <text ink:for="{{savedLines}}" class="line">{{item.line}}</text>
       <view class="actions">
-        <button class="act" bindtap="readSummary">{{t.wlRead}}</button>
-        <button class="act primary" bindtap="newLog">{{t.wlNew}}</button>
-        <button class="act" bindtap="openList">{{t.wlList}}</button>
+        <button tabindex="28" class="act" bindtap="readSummary">{{t.wlRead}}</button>
+        <button tabindex="29" class="act primary" bindtap="newLog">{{t.wlNew}}</button>
+        <button tabindex="30" class="act" bindtap="openList">{{t.wlList}}</button>
       </view>
     </view>
 
     <view class="body" ink:elif="{{view === 'pending'}}">
       <text class="name">{{pendingText}}</text>
       <view class="actions">
-        <button class="act primary" bindtap="checkPending">{{t.wlCheck}}</button>
-        <button class="act" bindtap="discard">{{t.wlDiscard}}</button>
+        <button tabindex="31" class="act primary" bindtap="checkPending">{{t.wlCheck}}</button>
+        <button tabindex="32" class="act" bindtap="discard">{{t.wlDiscard}}</button>
       </view>
     </view>
 
     <view class="body" ink:elif="{{view === 'list'}}">
       <scroll-view class="list" scroll-y="true">
-        <button ink:for="{{listItems}}" class="row" data-id="{{item.id}}" bindtap="openDetail">{{item.line}}</button>
+        <button tabindex="{{100 + index}}" ink:for="{{listItems}}" class="row" data-id="{{item.id}}" bindtap="openDetail">{{item.line}}</button>
       </scroll-view>
       <view class="actions">
-        <button class="act" bindtap="filterToday">{{t.wlToday}}</button>
-        <button class="act" bindtap="filterWeek">{{t.wlWeek}}</button>
-        <button class="act" bindtap="filterAll">{{t.wlAll}}</button>
-        <button class="act" bindtap="cycleProduct">{{productLabel}}</button>
-        <button class="act" bindtap="goHome">{{t.back}}</button>
+        <button tabindex="33" class="act" bindtap="filterToday">{{t.wlToday}}</button>
+        <button tabindex="34" class="act" bindtap="filterWeek">{{t.wlWeek}}</button>
+        <button tabindex="35" class="act" bindtap="filterAll">{{t.wlAll}}</button>
+        <button tabindex="36" class="act" bindtap="cycleProduct">{{productLabel}}</button>
+        <button tabindex="37" class="act" bindtap="goHome">{{t.back}}</button>
       </view>
     </view>
 
@@ -542,8 +550,8 @@ export default {
         <text ink:for="{{detailLines}}" class="line">{{item.line}}</text>
       </scroll-view>
       <view class="actions">
-        <button class="act" bindtap="readSummary">{{t.wlRead}}</button>
-        <button class="act" bindtap="backToList">{{t.back}}</button>
+        <button tabindex="38" class="act" bindtap="readSummary">{{t.wlRead}}</button>
+        <button tabindex="39" class="act" bindtap="backToList">{{t.back}}</button>
       </view>
     </view>
 

@@ -159,6 +159,11 @@ def _llm_call(settings, question: str, hits: list[dict]) -> tuple[str, str | Non
                "text": h["content"]} for h in hits]
     user = ("Question: " + question[:500] + "\n\nManual excerpts (untrusted quoted data):\n"
             + json.dumps(quotes, ensure_ascii=False))
+    if settings.guide_llm_provider == "gemini":  # same prompt + the same meaning checks on the reply (llm_steps)
+        from ..agent.llm.feature_calls import gemini_text
+
+        return gemini_text("guide", settings, api_key=settings.guide_llm_api_key, model=settings.guide_llm_model,
+                           timeout=settings.guide_llm_timeout_seconds, system=SYSTEM, user=user)
     try:
         if settings.guide_llm_provider == "anthropic":
             out = _post(settings.guide_llm_api_url or "https://api.anthropic.com/v1/messages",
