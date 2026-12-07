@@ -17,7 +17,8 @@ def cancel_pending(ctx: ToolContext, a: dict[str, Any]) -> Outcome:
     had_action = ctx.session.state.pop("pending_action", None) is not None
     if ids or had_action:
         return Outcome("cancelled", message="취소했습니다. 변경된 데이터는 없습니다.", data={"cancelled": ids})
-    return Outcome("cancelled", message="취소할 진행 중인 작업이 없습니다. 변경된 데이터는 없습니다.", data={"cancelled": []})
+    # nothing was pending (e.g. a negation like "안 썼어" routed here): report a plain no-op, not a cancellation
+    return Outcome("data", message="진행 중인 작업이 없습니다. 변경된 데이터는 없습니다.", data={"cancelled": []})
 
 
 def register(reg: Registry) -> None:

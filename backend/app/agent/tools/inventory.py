@@ -21,7 +21,8 @@ def _short(p: dict[str, Any]) -> dict[str, Any]:
 
 
 def _name(p: dict[str, Any]) -> str:
-    return p["product_name"] + (" (DEMO)" if p.get("is_demo") else "")
+    name = p["product_name"]
+    return name + (" (DEMO)" if p.get("is_demo") and "DEMO" not in name.upper() else "")
 
 
 def _unit(p: dict[str, Any]) -> str:
