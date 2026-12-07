@@ -378,6 +378,10 @@ if (WITH_SERVER) {
       const { task1Scenarios } = await import(pathToFileURL(path.join(here, 'task1-scenarios.mjs')));
       await task1Scenarios({ check, assert, tick, openPage, makeRuntime, makeImage, prepareWorkspace, Backend, TOKEN, PYTHON, ROOT, AGENT, tmp, backend, ws });
     }
+    if (fs.existsSync(path.join(AGENT, 'pages/agent/agent.ink'))) {
+      const { agentScenarios } = await import(pathToFileURL(path.join(here, 'agent-scenarios.mjs')));
+      await agentScenarios({ check, assert, tick, openPage, makeRuntime, makeImage, prepareWorkspace, Backend, TOKEN, tmp });
+    }
   } finally {
     await backend.stop();
   }

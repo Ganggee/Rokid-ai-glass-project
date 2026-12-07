@@ -9,6 +9,7 @@ Rokid Glasses **RV101** + Hi Rokid + **AIUI Studio Global**에서 두 기능이 
 | 2b. 음성 식사 일지 (iter. 2) | "11월 6일 아침 김밥 1인분이랑 김치 먹었어" → 확인 후 기록, "어제 저녁 기록 읽어줘" → 화면+음성 | 서버·AIUI 로직 테스트 통과. 한국어 STT/TTS 실기기 **미검증** |
 | 1b. 재고 ↔ Excel (iter. 2) | 연동 폴더의 Excel로 내보내기·안전한 수정 자동 반영·잠금/충돌 처리·`/admin/inventory-sync` | 테스트·soak(2000회×3 seed) 통과. 실제 OneDrive/Drive 클라이언트 **미검증** |
 | 영양 DB (iter. 2) | 식약처 음식·농진청 원재료 기반 124행(출처·검증 등급), 공식 파일 임포터 | 미러 교차검증 104행, 합의 없는 50개 제외 |
+| **LLM AI 에이전트 (2026-12)** | 자연어 음성 → Gemini Flash가 도구 선택(재고·식사·매뉴얼·업무일지) → 서버 검증 → **확인 후** 실행. 홈 "AI 에이전트" | 구현·Mock/하네스 테스트 통과. 실제 Gemini **BLOCKED (키 필요)**, 실기기 **미검증** — [가이드](docs/agent-llm-guide.md) |
 
 상세 결과: [`docs/poc-results.md`](docs/poc-results.md) · 실기기 체크리스트: [`docs/poc-test-plan.md`](docs/poc-test-plan.md)
 

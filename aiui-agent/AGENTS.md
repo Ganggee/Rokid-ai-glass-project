@@ -5,6 +5,10 @@
 
 ## System Prompts
 You open this agent's pages; you never change inventory yourself.
+- Open the AI Agent page when the user wants to talk to the assistant in free speech across tasks, for example:
+  "AI 에이전트", "에이전트 열어줘", "말로 처리할게", "open AI agent". The page sends the speech text to the PoC
+  server, where the server LLM agent (Gemini, key held only on the server) chooses inventory/meal/guide/work-log tools.
+  Any data change on that page still needs the on-screen confirm tap and the server result.
 - Open the Inventory page when the user asks about stock or using items, for example:
   "케어센스 센서 재고 알려줘", "케어센스 센서 한 개 사용", "하이카디 패치 재고", "재고 관리 열어줘",
   "check CareSens sensor stock", "use one HiCardi patch", "open inventory".
@@ -33,4 +37,4 @@ You open this agent's pages; you never change inventory yourself.
 - `SPEECH_LANG`: speech recognition language tag, empty for host default.
 
 ## Dependencies
-- Services: `rokid-ai-glasses-dual-poc` backend (`/api/v1/inventory/*`, `/api/v1/meals/*`).
+- Services: `rokid-ai-glasses-dual-poc` backend (`/api/v1/inventory/*`, `/api/v1/meals/*`, `/api/v1/agent/*`).

@@ -1,0 +1,322 @@
+<script def>
+{
+  "navigationBarTitleText": "AI Agent",
+  "description": "Common AI agent page: the user speaks (or taps a canned request in the simulator); the server LLM agent picks a tool (inventory, meal, device guide, work log) and answers with success, a question, a capture request or a confirmation. The glasses only capture speech/photos, show the result and send the confirm/cancel tap; every data change runs on the server after the confirm tap."
+}
+</script>
+
+<script setup>
+import { isServerConfigured } from '../../lib/api-client.js';
+import { CONFIG } from '../../lib/config.js';
+import { capturePhoto, detectCodesOnDevice, recognizeOnce, speakText, speechAvailable } from '../../lib/device.js';
+import { agentClient, sessionId, statusLabel, transportError } from '../../lib/agent-client.js';
+import { strings } from '../../lib/i18n.js';
+
+// SpeechRecognition failure -> stt_status sent to the server (the server answers STT_* without calling the model)
+function sttStatus(error) {
+  const m = String((error && error.message) || error || '');
+  if (m === 'SPEECH_UNAVAILABLE') return { status: 'unavailable', error: m };
+  if (m === 'SPEECH_TIMEOUT') return { status: 'timeout', error: m };
+  return { status: 'error', error: m.slice(0, 60) };
+}
+
+function sttText(stt, t) {
+  if (stt.status === 'empty') return t.agSttEmpty;
+  if (stt.status === 'unavailable') return t.agSttUnavailable;
+  return t.agSttError + (stt.error ? ' (' + stt.error + ')' : '');
+}
+
+export default {
+  data: {
+    t: {},
+    view: 'idle', // idle | listening | thinking | capture | uploading | confirm | clarify | done | cancelled | error
+    configured: false,
+    heard: '',
+    statusText: '',
+    message: '',
+    errorCode: '',
+    demo: false,
+    confirmation: null,
+    action: null,
+    options: [],
+  },
+
+  onLoad() {
+    const t = strings();
+    this.session = sessionId(false);
+    this.busy = false;
+    this.setData({ t, configured: isServerConfigured(), message: t.agHint });
+  },
+
+  onShow() {
+    this.setData({ configured: isServerConfigured() });
+  },
+
+  // clear the previous result before every new action, so an old message is never read as the new outcome
+  reset(view, statusText) {
+    this.setData({ view, statusText: statusText || '', message: '', errorCode: '', demo: false, options: [] });
+  },
+
+  fail(code, text) {
+    this.setData({ view: 'error', statusText: this.data.t.agFailed, errorCode: code, message: text, confirmation: null });
+  },
+
+  async talk() {
+    const { t } = this.data;
+    if (this.busy) return;
+    if (!this.data.configured) { this.fail('NOT_CONFIGURED', t.errNotConfigured); return; }
+    this.reset('listening', t.agListening);
+    this.setData({ heard: '' });
+    let text = '';
+    let stt = { status: 'ok' };
+    if (!speechAvailable()) {
+      stt = { status: 'unavailable', error: 'SPEECH_UNAVAILABLE' };
+    } else {
+      try {
+        text = await recognizeOnce(CONFIG.SPEECH_LANG, 10000);
+        if (!text) stt = { status: 'empty' };
+      } catch (error) {
+        stt = sttStatus(error);
+      }
+    }
+    if (stt.status !== 'ok') {
+      // shown locally and also logged by the server as STT_* (no model call, never "AI did not understand")
+      this.setData({ heard: '' });
+      await this.send('', 'voice', stt);
+      if (this.data.view === 'error' && !this.data.message) this.fail('STT_' + stt.status.toUpperCase(), sttText(stt, t));
+      return;
+    }
+    this.setData({ heard: text });
+    await this.send(text, 'voice', stt);
+  },
+
+  // typed/canned input (simulator, tests); same server path as voice
+  async sendText(text) {
+    if (this.busy) return;
+    if (!this.data.configured) { this.fail('NOT_CONFIGURED', this.data.t.errNotConfigured); return; }
+    this.setData({ heard: String(text || '') });
+    await this.send(String(text || ''), 'text', { status: 'ok' });
+  },
+
+  async send(text, inputType, stt) {
+    const { t } = this.data;
+    this.busy = true;
+    this.reset('thinking', t.agThinking);
+    const pending = this.data.confirmation;
+    const r = await agentClient.chat(this.session, text, inputType, stt, pending && pending.id);
+    this.busy = false;
+    this.handle(r);
+  },
+
+  handle(r) {
+    const { t } = this.data;
+    if (!r || !r.ok) {
+      // the agent answers its own errors with HTTP 200 + status "error"; anything else is transport/auth/server
+      if (r && r.data && r.data.status) { this.apply(r.data); return; }
+      const e = transportError(r, t);
+      this.fail(e.code, e.text);
+      return;
+    }
+    this.apply(r.data);
+  },
+
+  apply(d) {
+    const { t } = this.data;
+    const llm = d.llm || {};
+    const demo = Boolean(d.is_demo) || llm.live === false;
+    const base = { statusText: statusLabel(d.status, t), message: d.message || '', demo, errorCode: '', options: [] };
+    if (d.status === 'confirmation_required' && d.confirmation) {
+      this.setData(Object.assign(base, { view: 'confirm', confirmation: d.confirmation, action: null }));
+    } else if (d.status === 'action_required' && d.action) {
+      this.setData(Object.assign(base, { view: 'capture', action: d.action, confirmation: null }));
+    } else if (d.status === 'clarification_required') {
+      const c = d.clarification || {};
+      this.setData(Object.assign(base, { view: 'clarify', options: (c.options || []).slice(0, 4), confirmation: null }));
+    } else if (d.status === 'cancelled') {
+      this.setData(Object.assign(base, { view: 'cancelled', confirmation: null, action: null }));
+    } else if (d.status === 'error') {
+      const e = d.error || {};
+      this.setData(Object.assign(base, { view: 'error', errorCode: e.code || 'AGENT_ERROR', confirmation: null }));
+    } else {
+      this.setData(Object.assign(base, { view: 'done', confirmation: null, action: null }));
+    }
+    if (this.data.message) speakText(this.data.message);
+  },
+
+  // action_required -> camera -> (on-device QR decode) -> upload; each stage reports its own failure
+  async capture() {
+    const { t } = this.data;
+    const action = this.data.action;
+    if (this.busy || !action) return;
+    this.busy = true;
+    this.reset('uploading', t.agUploading);
+    let photo = null;
+    try {
+      photo = await capturePhoto(action.camera_mode || 'default');
+    } catch (error) {
+      this.busy = false;
+      this.setData({ view: 'capture', statusText: t.agCapture, errorCode: 'CAMERA_FAILED',
+        message: t.agErrCamera + ' (' + String((error && error.message) || error) + ')' });
+      return;
+    }
+    let code = null;
+    if (action.purpose === 'inventory_qr') {
+      const codes = await detectCodesOnDevice(photo); // null = no on-device decoder: the server decodes the photo
+      if (codes && codes.length) code = codes[0];
+    }
+    const r = await agentClient.media(this.session, action.purpose, action.action_id, code, code ? null : photo);
+    this.busy = false;
+    this.handle(r);
+  },
+
+  async pick(e) {
+    const ds = (e && e.currentTarget && e.currentTarget.dataset) || (e && e.target && e.target.dataset) || e || {};
+    const label = ds.label || '';
+    if (label) await this.sendText(label);
+  },
+
+  async confirm() {
+    const { t } = this.data;
+    const c = this.data.confirmation;
+    if (this.busy || !c) return;
+    this.busy = true;
+    this.reset('thinking', t.agProcessing);
+    const r = await agentClient.confirm(this.session, c.id);
+    this.busy = false;
+    this.setData({ confirmation: null });
+    this.handle(r);
+  },
+
+  async cancel() {
+    const { t } = this.data;
+    if (this.busy) return;
+    const c = this.data.confirmation;
+    this.busy = true;
+    this.reset('thinking', t.agProcessing);
+    const r = await agentClient.cancel(this.session, c && c.id);
+    this.busy = false;
+    this.setData({ confirmation: null, action: null });
+    this.handle(r);
+  },
+
+  newChat() {
+    if (this.busy) return;
+    this.session = sessionId(true);
+    this.setData({ view: 'idle', heard: '', statusText: '', message: this.data.t.agHint, errorCode: '', demo: false,
+      confirmation: null, action: null, options: [] });
+  },
+};
+</script>
+
+<page>
+  <view class="screen">
+    <text class="title">{{t.agent}}</text>
+    <text class="status" ink:if="{{statusText}}">{{statusText}}</text>
+    <text class="demo" ink:if="{{demo}}">{{t.agDemo}}</text>
+    <text class="heard" ink:if="{{heard}}">{{t.agHeard}}: {{heard}}</text>
+    <text class="msg" ink:if="{{message}}">{{message}}</text>
+    <text class="code" ink:if="{{errorCode}}">[{{errorCode}}]</text>
+    <view class="row" ink:if="{{view === 'confirm'}}">
+      <button class="act" bindtap="cancel">{{t.agCancelBtn}}</button>
+      <button class="act" bindtap="confirm">{{t.agConfirmBtn}}</button>
+    </view>
+    <view class="row" ink:if="{{view === 'capture'}}">
+      <button class="act" bindtap="capture">{{t.agCaptureBtn}}</button>
+      <button class="act" bindtap="cancel">{{t.agCancelBtn}}</button>
+    </view>
+    <view class="col" ink:if="{{view === 'clarify' && options.length}}">
+      <button class="act" ink:for="{{options}}" data-label="{{item.label}}" bindtap="pick">{{item.label}}</button>
+    </view>
+    <view class="row" ink:if="{{view !== 'thinking' && view !== 'uploading' && view !== 'listening'}}">
+      <button class="item" bindtap="talk">{{t.agTalk}}</button>
+      <button class="act" bindtap="newChat">{{t.agNew}}</button>
+    </view>
+  </view>
+</page>
+
+<style>
+.screen {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  padding: 12px 16px;
+  box-sizing: border-box;
+  background-color: #000000;
+  gap: 6px;
+}
+.title {
+  color: #40ff5e;
+  font-size: 20px;
+  line-height: 24px;
+  font-weight: 500;
+}
+.status {
+  color: #40ff5e;
+  font-family: monospace;
+  font-size: 14px;
+  line-height: 18px;
+}
+.demo {
+  color: rgba(64, 255, 94, 0.72);
+  font-size: 12px;
+  line-height: 16px;
+  border: 1px solid rgba(64, 255, 94, 0.48);
+  padding: 2px 6px;
+}
+.heard {
+  color: rgba(64, 255, 94, 0.48);
+  font-size: 12px;
+  line-height: 16px;
+}
+.msg {
+  color: rgba(64, 255, 94, 0.88);
+  font-size: 16px;
+  line-height: 22px;
+}
+.code {
+  color: rgba(64, 255, 94, 0.48);
+  font-family: monospace;
+  font-size: 11px;
+  line-height: 14px;
+}
+.row {
+  display: flex;
+  flex-direction: row;
+  gap: 10px;
+  margin-top: 6px;
+}
+.col {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.item {
+  color: rgba(64, 255, 94, 0.72);
+  font-size: 18px;
+  line-height: 24px;
+  padding: 8px 14px;
+  border: 1px solid rgba(64, 255, 94, 0.48);
+  border-radius: 6px;
+  background-color: #000000;
+}
+.item:focus {
+  color: #40ff5e;
+  border: 2px solid #40ff5e;
+  background-color: rgba(64, 255, 94, 0.12);
+}
+.act {
+  color: rgba(64, 255, 94, 0.72);
+  font-size: 15px;
+  line-height: 20px;
+  padding: 6px 10px;
+  border: 1px solid rgba(64, 255, 94, 0.48);
+  border-radius: 4px;
+  background-color: #000000;
+}
+.act:focus {
+  color: #40ff5e;
+  border: 2px solid #40ff5e;
+  background-color: rgba(64, 255, 94, 0.12);
+}
+</style>

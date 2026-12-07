@@ -1,7 +1,7 @@
 <script def>
 {
   "navigationBarTitleText": "Dual PoC",
-  "description": "Home: choose Inventory, Meal Analysis, Meal Diary, Device User Guide or Field Work Log. Shows the real connection state (LOCAL DEMO / SERVER connected / offline / auth failed), decided by /health and an authenticated read, never by configuration alone."
+  "description": "Home: choose AI Agent (voice, server LLM), Inventory, Meal Analysis, Meal Diary, Device User Guide or Field Work Log. Shows the real connection state (LOCAL DEMO / SERVER connected / offline / auth failed), decided by /health and an authenticated read, never by configuration alone."
 }
 </script>
 
@@ -43,6 +43,10 @@ export default {
     this.setData({ checking: false, connState: c.state, modeText: connectionText(c, t) });
   },
 
+  openAgent() {
+    this.go('/pages/agent/agent');
+  },
+
   openInventory() {
     this.go('/pages/inventory/inventory');
   },
@@ -80,6 +84,7 @@ export default {
     <text class="hint" ink:if="{{connState === 'LOCAL'}}">{{t.localHint}}</text>
     <button class="small" ink:if="{{connState !== 'LOCAL' && connState !== 'CONNECTED'}}" bindtap="recheck">{{t.recheck}}</button>
     <view class="menu">
+      <button class="item" bindtap="openAgent">{{t.agent}}</button>
       <button class="item" bindtap="openInventory">{{t.inventory}}</button>
       <button class="item" bindtap="openMeal">{{t.meal}}</button>
       <button class="item" bindtap="openDiary">{{t.diary}}</button>

@@ -5,7 +5,7 @@ Schema changes are additive: each statement is idempotent so `init_db` can run
 on every start without losing data.
 """
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8  # v8: agent_sessions / agent_confirmations / agent_turns (additive)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_meta (
@@ -400,6 +400,58 @@ CREATE TABLE IF NOT EXISTS guide_queries (
     model_used      TEXT,
     citations_json  TEXT,
     latency_ms      INTEGER
+);
+
+-- v8 LLM Agent. Session context expires (AGENT_SESSION_TTL_MINUTES) and is deleted on the next access after that.
+CREATE TABLE IF NOT EXISTS agent_sessions (
+    session_id      TEXT PRIMARY KEY,
+    created_at      TEXT NOT NULL,
+    updated_at      TEXT NOT NULL,
+    expires_at      TEXT NOT NULL,
+    domain          TEXT,
+    state_json      TEXT NOT NULL DEFAULT '{}',
+    history_json    TEXT NOT NULL DEFAULT '[]'
+);
+
+-- every data change the agent proposes; executed at most once (status transition + business idempotency key)
+CREATE TABLE IF NOT EXISTS agent_confirmations (
+    id              TEXT PRIMARY KEY,
+    session_id      TEXT NOT NULL,
+    action          TEXT NOT NULL,
+    payload_json    TEXT NOT NULL,
+    summary         TEXT NOT NULL,
+    status          TEXT NOT NULL CHECK (status IN ('pending','executing','executed','failed','cancelled','expired','superseded')),
+    idempotency_key TEXT NOT NULL UNIQUE,
+    created_at      TEXT NOT NULL,
+    expires_at      TEXT NOT NULL,
+    decided_at      TEXT,
+    result_json     TEXT,
+    error_code      TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_agent_conf_session ON agent_confirmations(session_id, status);
+
+-- evaluation / operations log: no utterance text, no image, no key (lengths, tools, codes, latency, tokens only)
+CREATE TABLE IF NOT EXISTS agent_turns (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    request_id      TEXT NOT NULL UNIQUE,
+    session_id      TEXT NOT NULL,
+    kind            TEXT NOT NULL,
+    at              TEXT NOT NULL,
+    input_type      TEXT,
+    input_chars     INTEGER,
+    status          TEXT,
+    error_code      TEXT,
+    provider        TEXT,
+    model           TEXT,
+    llm_live        INTEGER,
+    llm_calls       INTEGER NOT NULL DEFAULT 0,
+    tool_calls_json TEXT,
+    tokens_in       INTEGER NOT NULL DEFAULT 0,
+    tokens_out      INTEGER NOT NULL DEFAULT 0,
+    llm_latency_ms  INTEGER NOT NULL DEFAULT 0,
+    latency_ms      INTEGER,
+    fallback        TEXT,
+    response_json   TEXT
 );
 """
 

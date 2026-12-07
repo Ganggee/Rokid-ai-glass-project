@@ -10,7 +10,8 @@ private/
 # --- runtime data (never commit company inventory, meal photos, voice logs) ---
 data/
 uploads/
-reports/
+reports/*
+!reports/rokid-agent-llm-implementation.md
 *.sqlite3
 *.db
 *.db-wal

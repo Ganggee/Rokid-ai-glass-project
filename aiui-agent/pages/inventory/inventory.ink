@@ -24,6 +24,27 @@ function shortTime(iso) {
   return s.length >= 16 ? s.slice(5, 16).replace('T', ' ') : s;
 }
 
+// Which step failed, so an upload/network failure is never reported as a camera failure (audit #4).
+function stageError(stage, t) {
+  if (stage === 'camera') return t.errCamera;
+  if (stage === 'decode') return t.errDecode;
+  return t.errUpload;
+}
+
+// Server evidence -> short reason: unmapped code value, OCR unavailable, image AI off (audit #6).
+function resolveReason(data, t) {
+  const ev = (data && data.evidence) || [];
+  const parts = [];
+  ev.forEach((e) => {
+    if ((e.method === 'qr' || e.method === 'barcode') && !e.mapped) parts.push(t.codeUnmapped + ' ' + String(e.raw_value || '').slice(0, 20));
+    else if (e.method === 'ocr' && e.status) parts.push(t.ocrOff);
+    else if (e.method === 'vision' && e.available === false) parts.push(t.visionOff);
+    else if (e.method === 'vision' && e.error) parts.push(t.visionErr + ' ' + e.error);
+  });
+  if (!parts.length && ev.length === 1 && ev[0].method === 'qr' && !ev[0].raw_value) parts.push(t.noCode);
+  return parts.length ? ' (' + parts.join(', ') + ')' : '';
+}
+
 export default {
   data: {
     t: {},
@@ -197,7 +218,7 @@ export default {
 
   goBack() {
     if (this.busy) return;
-    this.setData({ view: 'list', message: '', candidates: [] });
+    this.setData({ view: 'list', message: '', candidates: [], opText: '', opStatus: '' });
     return this.loadProducts();
   },
 
@@ -451,9 +472,11 @@ export default {
     const { t } = this.data;
     if (this.busy) return;
     this.busy = true;
-    this.setData({ view: 'busy', busyText: t.scanQr + '...', message: '' });
+    this.setData({ view: 'busy', busyText: t.scanQr + '...', message: '', opText: '', opStatus: '' });
+    let stage = 'camera';
     try {
       const photo = await capturePhoto('wide');
+      stage = 'decode';
       const codes = await detectCodesOnDevice(photo);
       if (codes && codes.length) {
         for (const code of codes) {
@@ -465,6 +488,8 @@ export default {
         return;
       }
       if (this.backend.mode === 'SERVER') {
+        stage = 'upload';
+        this.setData({ busyText: t.uploading });
         const r = await uploadImage('/api/v1/inventory/resolve-image', photo, 'qr');
         this.busy = false;
         return this.applyResolve(r);
@@ -473,7 +498,7 @@ export default {
       this.setData({ view: 'list', busyText: '', message: t.noCode });
     } catch (error) {
       this.busy = false;
-      this.setData({ view: 'list', busyText: '', message: t.errCamera + ' (' + String(error && error.message) + ')' });
+      this.setData({ view: 'list', busyText: '', message: stageError(stage, t) + ' (' + String(error && error.message) + ')' });
     }
   },
 
@@ -483,15 +508,18 @@ export default {
     if (this.busy) return;
     if (this.backend.mode !== 'SERVER') { this.setData({ message: t.needServer }); return; }
     this.busy = true;
-    this.setData({ view: 'busy', busyText: t.photoId + '...', message: '' });
+    this.setData({ view: 'busy', busyText: t.photoId + '...', message: '', opText: '', opStatus: '' });
+    let stage = 'camera';
     try {
       const photo = await capturePhoto('telephoto');
+      stage = 'upload';
+      this.setData({ busyText: t.uploading });
       const r = await uploadImage('/api/v1/inventory/resolve-image', photo, 'product');
       this.busy = false;
       return this.applyResolve(r);
     } catch (error) {
       this.busy = false;
-      this.setData({ view: 'list', busyText: '', message: t.errCamera + ' (' + String(error && error.message) + ')' });
+      this.setData({ view: 'list', busyText: '', message: stageError(stage, t) + ' (' + String(error && error.message) + ')' });
     }
   },
 
@@ -512,7 +540,7 @@ export default {
         message: source === 'vision' ? t.visionCandidates : t.candidates });
       return;
     }
-    this.setData({ view: 'list', busyText: '', message: t.unrecognized });
+    this.setData({ view: 'list', busyText: '', message: t.unrecognized + resolveReason(r.data, t) });
   },
 
   sendFeedback(method, outcome, productId) {
@@ -531,7 +559,7 @@ export default {
     if (this.busy) return;
     if (!speechAvailable()) { this.setData({ message: t.noSpeech }); return; }
     const returnView = this.data.view;
-    this.setData({ busyText: t.listening, message: '' });
+    this.setData({ busyText: t.listening, message: '', opText: '', opStatus: '' });
     let text = '';
     try {
       text = await recognizeOnce(CONFIG.SPEECH_LANG, 10000);
@@ -546,7 +574,7 @@ export default {
   // Also used for typed text in the Simulator and by tests.
   async handleCommandText(text, returnView) {
     const { t } = this.data;
-    if (!text) { this.setData({ message: t.noSpeech }); return; }
+    if (!text) { this.setData({ message: t.sttEmpty }); return; }
     let cmd;
     if (this.backend.mode === 'SERVER' && this.backend.parseCommand) {
       const r = await this.backend.parseCommand(text);
@@ -695,7 +723,7 @@ export default {
     <text class="status" ink:if="{{busyText && view !== 'busy'}}">{{busyText}}</text>
     <text class="status" ink:if="{{opText}}">{{opText}}</text>
     <text class="sub" ink:if="{{excelLine}}">{{excelLine}}</text>
-    <text class="status" ink:if="{{message && !opText}}">{{message}}</text>
+    <text class="status" ink:if="{{message}}">{{message}}</text>
   </view>
 </page>
 

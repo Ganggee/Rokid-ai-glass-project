@@ -159,3 +159,21 @@ g 규칙(영양값은 항상 기준표 값이므로 kcal은 항상 `is_estimate=
 | GET | `/api/v1/guides/compare?from_id=&to_id=` | 같은 제품·모델 두 버전의 절별 줄 차이(다른 제품이면 422) |
 
 등록·승인: `python scripts/import_manuals.py --demo | --manifest <csv> [--ocr] | --list | --approve <id> | --reject <id> | --deactivate <id>` (양식 `docs/task3-manual-input-template.csv`).
+
+## LLM AI agent (/api/v1/agent)
+모두 Bearer 토큰 필요. 모델(`LLM_PROVIDER`/`LLM_MODEL`, 키는 서버 `.env`만)이 발화를 이해해 **등록된 도구만** 고르고, 서버가 인자를 다시 검증한다.
+업무 결과는 HTTP 200 + `status` ∈ `success | clarification_required | confirmation_required | action_required | cancelled | error`.
+HTTP 오류는 요청 자체 문제: 401 토큰, 409 같은 `request_id` 처리 중, 413/415/422 잘못된 입력.
+
+| Method | Path | 설명 |
+|---|---|---|
+| POST | `/api/v1/agent/chat` | `{session_id, request_id?, input_type: voice|text, message, stt_status: ok|empty|error|unavailable|timeout, stt_error?, confirmation_id?}`. STT 실패는 모델을 부르지 않고 `STT_*` 오류. 같은 `request_id` 재전송 = 저장된 응답(`replayed:true`) |
+| POST | `/api/v1/agent/media` | `action_required`의 촬영 결과. multipart(`file`) / urlencoded / JSON(`image_base64`) + `session_id, purpose(inventory_qr|product_photo|meal_before|meal_after|worklog_photo), action_id?, code?`(기기에서 읽은 QR). 오류: `QR_NOT_READ`, `QR_UNREGISTERED`, `PRODUCT_NOT_IDENTIFIED`, `ACTION_MISMATCH` |
+| POST | `/api/v1/agent/confirm` | `{session_id, confirmation_id, request_id?}` → 고정된 내용으로 1회 실행(재고는 이 시점에 다시 검사). 재호출 = 첫 결과(`replayed_execution:true`). `CONFIRMATION_EXPIRED / NOT_FOUND / NOT_PENDING`, `INSUFFICIENT_STOCK` |
+| POST | `/api/v1/agent/cancel` | `{session_id, confirmation_id?}` → 대기 중 확인·촬영 요청 취소, 데이터 변경 없음 |
+| GET | `/api/v1/agent/session/{id}` | 세션 상태(최근 제품, 초안, 대기 확인; 발화 원문 없음) |
+| GET | `/api/v1/agent/status` | 공급자/모델/설정 상태(`BLOCKED: GEMINI_API_KEY REQUIRED` 등, 키는 절대 미포함), 도구 목록 |
+
+응답 공통 필드: `message`, `confirmation{id, action, summary, expires_at, ...}`, `action{type: capture_image, purpose, action_id, camera_mode, hint}`,
+`clarification{question, options[]}`, `result`, `error{code, message, retryable}`, `is_demo`, `llm{provider, model, live, calls, input_tokens, output_tokens, thinking_tokens, latency_ms}`,
+`tools[{name, status}]`, `latency_ms`, `fallback`. `llm.live=false`(mock)면 항상 `is_demo=true`. 요청 로그(`agent_turns`)에는 발화 원문을 저장하지 않는다.

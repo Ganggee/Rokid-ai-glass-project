@@ -19,12 +19,12 @@ from backend.app.main import create_app
 ROOT = Path(__file__).resolve().parents[2]
 TOKEN = "migration-test-token"
 # commit that introduced each schema version (git log -- backend/app/models.py)
-VERSIONS = {1: "768faa0", 2: "7ebe2dc", 3: "96b03c0", 4: "fd0ce7b", 5: "5d179f3", 6: "07dff40"}
+VERSIONS = {1: "768faa0", 2: "7ebe2dc", 3: "96b03c0", 4: "fd0ce7b", 5: "5d179f3", 6: "07dff40", 7: "bef6090"}
 NOW = "2026-11-01T00:00:00.000+00:00"
 
 
 def old_models(version: int) -> dict:
-    r = subprocess.run(["git", "show", f"{VERSIONS[version]}:backend/app/models.py"], capture_output=True, text=True,
+    r = subprocess.run(["git", "show", f"{VERSIONS[version]}:backend/app/models.py"], capture_output=True, text=True, encoding="utf-8",
                        cwd=str(ROOT))
     if r.returncode != 0:
         pytest.skip("git history not available (CI needs actions/checkout fetch-depth: 0)")
@@ -130,7 +130,7 @@ def test_sequential_upgrade_v1_to_current_then_app_reads_it(tmp_path):
 
 
 def _all_schema_commits() -> list[str]:
-    r = subprocess.run(["git", "log", "--format=%h", "--", "backend/app/models.py"], capture_output=True, text=True,
+    r = subprocess.run(["git", "log", "--format=%h", "--", "backend/app/models.py"], capture_output=True, text=True, encoding="utf-8",
                        cwd=str(ROOT))
     return r.stdout.split() if r.returncode == 0 else []
 
@@ -143,7 +143,7 @@ def test_every_historical_schema_file_migrates_and_exports(tmp_path, commit):
         pytest.skip("git history not available")
     from backend.app.services import excel_sync as xs
 
-    r = subprocess.run(["git", "show", f"{commit}:backend/app/models.py"], capture_output=True, text=True, cwd=str(ROOT))
+    r = subprocess.run(["git", "show", f"{commit}:backend/app/models.py"], capture_output=True, text=True, encoding="utf-8", cwd=str(ROOT))
     ns: dict = {}
     exec(r.stdout, ns)  # noqa: S102 - our own committed schema file
     c = connect(tmp_path / "h.sqlite3")
