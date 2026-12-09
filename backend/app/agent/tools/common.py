@@ -4,11 +4,14 @@ from __future__ import annotations
 from typing import Any
 
 from .. import confirmations
+from .inventory import remember_quantity_question
 from .registry import Outcome, Registry, Tool, ToolContext
 
 
 def ask_user(ctx: ToolContext, a: dict[str, Any]) -> Outcome:
     opts = [{"label": o, "value": o} for o in (a.get("options") or [])][:5]
+    if not opts:
+        remember_quantity_question(ctx, a["question"])
     return Outcome("clarify", message=a["question"], clarification={"question": a["question"], "options": opts})
 
 

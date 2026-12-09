@@ -88,18 +88,28 @@ export async function request(path, options) {
 }
 
 // Upload one encoded photo ({ data: ArrayBuffer, mimeType }) from CameraContext.takePhoto().
-export async function uploadImage(path, photo, filename, extraHeaders) {
+export async function uploadImage(path, photo, filename, extraHeaders, fields = {}) {
   const mimeType = photo.mimeType || 'image/jpeg';
   const canMultipart = typeof FormData === 'function' && typeof Blob === 'function';
   const mode = CONFIG.UPLOAD_MODE === 'auto' ? (canMultipart ? 'multipart' : 'base64') : CONFIG.UPLOAD_MODE;
   if (mode === 'multipart') {
-    const form = new FormData();
-    form.append('file', new Blob([photo.data], { type: mimeType }), filename || 'photo');
-    return request(path, { method: 'POST', formData: form, timeoutMs: CONFIG.UPLOAD_TIMEOUT_MS, headers: extraHeaders });
+    try {
+      const form = new FormData();
+      Object.keys(fields).forEach((k) => form.append(k, fields[k]));
+      form.append('file', new Blob([photo.data], { type: mimeType }), filename || 'photo');
+      const result = await request(path, { method: 'POST', formData: form, timeoutMs: CONFIG.UPLOAD_TIMEOUT_MS, headers: extraHeaders });
+      const kind = (result.error || {}).kind;
+      const retryAsJson = ['NETWORK', 'BAD_RESPONSE'].includes(kind) || [400, 415].includes(result.status)
+        || (result.error || {}).code === 'IMAGE_REQUIRED';
+      if (CONFIG.UPLOAD_MODE !== 'auto' || result.ok || !retryAsJson || result.status === 413) return result;
+    } catch (error) {
+      if (CONFIG.UPLOAD_MODE !== 'auto') throw error;
+    }
   }
   // base64 JSON fallback using the documented wx.arrayBufferToBase64
   const b64 = wx.arrayBufferToBase64(photo.data);
-  return request(path, { method: 'POST', json: { image_base64: b64, mime_type: mimeType }, timeoutMs: CONFIG.UPLOAD_TIMEOUT_MS, headers: extraHeaders });
+  return request(path, { method: 'POST', json: { ...fields, image_base64: b64, mime_type: mimeType },
+    timeoutMs: CONFIG.UPLOAD_TIMEOUT_MS, headers: extraHeaders });
 }
 
 export function describeError(result, t) {

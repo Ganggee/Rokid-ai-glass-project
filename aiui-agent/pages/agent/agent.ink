@@ -172,9 +172,20 @@ export default {
       const codes = await detectCodesOnDevice(photo); // null = no on-device decoder: the server decodes the photo
       if (codes && codes.length) code = codes[0];
     }
-    const r = await agentClient.media(this.session, action.purpose, action.action_id, code, code ? null : photo);
-    this.busy = false;
-    this.handle(r);
+    try {
+      const r = await agentClient.media(this.session, action.purpose, action.action_id, code, code ? null : photo);
+      if (!r.ok && !(r.data && r.data.status)) {
+        const e = transportError(r, t);
+        this.setData({ view: 'capture', statusText: t.agCapture, errorCode: e.code,
+          message: (code ? t.agErrCodeLookup : t.errUpload) + ' · ' + e.text });
+        return;
+      }
+      this.handle(r);
+    } catch (error) {
+      this.setData({ view: 'capture', statusText: t.agCapture, errorCode: 'MEDIA_UPLOAD_FAILED', message: t.errUpload });
+    } finally {
+      this.busy = false;
+    }
   },
 
   async pick(e) {

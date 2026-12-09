@@ -6,12 +6,13 @@ The model only names foods, amounts, meal and date; it never supplies kcal or nu
 """
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import date
 from typing import Any
 
 from ...errors import ApiError
-from ...services import meal_diary
+from ...services import meal_comparison, meal_diary, nutrition_lookup
 from ...services.diary_parser import MEAL_KO
 from .. import confirmations
 from ..grounding import compact, mentioned_quantities, planned_meal
@@ -57,6 +58,10 @@ def _fmt(v: float | None) -> str:
 
 
 def create_log_draft(ctx: ToolContext, a: dict[str, Any]) -> Outcome:
+    if (ctx.session.state.get("meal_photo_needs_labels")
+            and ctx.session.state.get("domain") == "meal"
+            and not re.search(r"일지|기록|저장", ctx.utterance)):
+        return set_photo_labels(ctx, {"labels": [item["food_name"] for item in a.get("items", [])]})
     today = _today(ctx)
     log_date = a.get("log_date") or today.isoformat()
     try:
@@ -167,6 +172,47 @@ def analyze_photo(ctx: ToolContext, a: dict[str, Any]) -> Outcome:
     return Outcome("action", message=action["hint"], action=action)
 
 
+def finish_photo_analysis(conn, settings, state, sid: str) -> Outcome:
+    res = meal_comparison.analyze(conn, settings.upload_dir, sid)
+    state["meal_analyzed"] = True
+    parts = []
+    for food in res["foods"]:
+        ratio = food.get("estimated_consumed_ratio")
+        parts.append(f"{food['label']} " + (f"약 {round(ratio * 100)}% 섭취" if ratio is not None else "섭취량 계산 불가"))
+    return Outcome("data", message="식후 비교(2D 사진 추정): " + ", ".join(parts)
+                   + ". 식사일지에 저장하려면 끼니와 함께 말씀하세요.",
+                   data={"meal_session_id": sid, "foods": [
+                       {k: food.get(k) for k in ("label", "estimated_consumed_ratio", "estimated_consumed_grams", "kcal",
+                                                "intake_status")} for food in res["foods"]], "is_estimate": True,
+                         "is_demo": bool(res.get("is_demo"))})
+
+
+def set_photo_labels(ctx: ToolContext, a: dict[str, Any]) -> Outcome:
+    state = ctx.session.state
+    sid = state.get("meal_session_id")
+    labels = list(dict.fromkeys(label for label in a["labels"] if compact(label) and compact(label) in compact(ctx.utterance)))
+    if not sid or not labels:
+        question = "식전 사진부터 촬영할까요?" if not sid else "사진 속 음식 이름을 말씀해 주세요."
+        return Outcome("clarify", message=question, clarification={"question": question, "options": []})
+    session = meal_comparison.get_session(ctx.conn, sid)
+    detected = session["photos"]["before"].get("detected_regions") or []
+    candidates = {compact(item["label"]): item for item in state.get("meal_photo_candidates", [])}
+    items = []
+    for label in labels:
+        known = candidates.get(compact(label), {})
+        exact = nutrition_lookup.match(ctx.conn, label, limit=1)["exact"]
+        region = known.get("before_region")
+        if not region and len(labels) == len(detected) == 1:
+            region = detected[0]["region"]
+        items.append({"label": label, "nutrition_ref_id": exact["id"] if exact else None, "before_region": region})
+    meal_comparison.set_items(ctx.conn, sid, items)
+    state.update(domain="meal", meal_photo_needs_labels=False, meal_analyzed=False)
+    if "after" in session["photos"]:
+        return finish_photo_analysis(ctx.conn, ctx.settings, state, sid)
+    return Outcome("data", message=f"사진에 음식 이름을 반영했습니다 ({', '.join(labels)}). 식후 사진을 촬영해 주세요.",
+                   data={"meal_session_id": sid, "labels": labels})
+
+
 def save_photo_analysis(ctx: ToolContext, a: dict[str, Any]) -> Outcome:
     st = ctx.session.state
     sid = st.get("meal_session_id")
@@ -224,6 +270,11 @@ def register(reg: Registry) -> None:
                  "Food names from the photo are AI candidates; eaten share is a 2D estimate.",
                  {"type": "object", "properties": {"phase": {"type": "string", "enum": ["before", "after"]}},
                   "required": ["phase"]}, analyze_photo, "meal"))
+    reg.add(Tool("meal.set_photo_labels", "Apply food names the person just said to the current photographed meal "
+                 "('사진 속 음식은 밥이야'). Use this when CONTEXT meal_photo_needs_labels is true. Does not save a diary entry.",
+                 {"type": "object", "properties": {"labels": {"type": "array", "minItems": 1, "maxItems": 15,
+                     "items": {"type": "string", "minLength": 1, "maxLength": 40}}}, "required": ["labels"]},
+                 set_photo_labels, "meal", mutates=True))
     reg.add(Tool("meal.save_photo_analysis", "PREPARE saving the analysed before/after photo meal into the diary "
                  "(person confirms).", {"type": "object", "properties": {"meal_type": meal, "log_date": day}},
                  save_photo_analysis, "meal", mutates=True, needs_confirmation=True))

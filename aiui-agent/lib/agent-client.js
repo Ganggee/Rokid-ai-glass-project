@@ -1,9 +1,8 @@
 // Client for the server LLM agent (/api/v1/agent/*). The glasses only capture input (speech text, photos,
 // taps) and show results; the model, the tools and every data change run on the server. No API key for the model
 // is ever stored here: only the existing backend bearer token (lib/config.js).
-import wx from 'wx';
 import { CONFIG } from './config.js';
-import { request } from './api-client.js';
+import { request, uploadImage } from './api-client.js';
 import { newIdempotencyKey } from './ids.js';
 import { readJson, writeJson } from './storage.js';
 
@@ -46,17 +45,7 @@ export const agentClient = {
     const fields = { session_id: session, purpose, action_id: actionId || '', request_id: rid() };
     if (code) fields.code = String(code).slice(0, 500);
     if (!photo) return request('/api/v1/agent/media', { method: 'POST', json: fields });
-    const mimeType = photo.mimeType || 'image/jpeg';
-    const canMultipart = typeof FormData === 'function' && typeof Blob === 'function';
-    const mode = CONFIG.UPLOAD_MODE === 'auto' ? (canMultipart ? 'multipart' : 'base64') : CONFIG.UPLOAD_MODE;
-    if (mode === 'multipart') {
-      const form = new FormData();
-      Object.keys(fields).forEach((k) => form.append(k, fields[k]));
-      form.append('file', new Blob([photo.data], { type: mimeType }), purpose);
-      return request('/api/v1/agent/media', { method: 'POST', formData: form, timeoutMs: CONFIG.UPLOAD_TIMEOUT_MS });
-    }
-    return request('/api/v1/agent/media', { method: 'POST', json: Object.assign({}, fields, {
-      image_base64: wx.arrayBufferToBase64(photo.data), mime_type: mimeType }), timeoutMs: CONFIG.UPLOAD_TIMEOUT_MS });
+    return uploadImage('/api/v1/agent/media', photo, purpose, undefined, fields);
   },
 };
 

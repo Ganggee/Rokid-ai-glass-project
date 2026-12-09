@@ -243,6 +243,35 @@ await check('RV101 logic: diagnostic records key-down, key-up and tap separately
   assert(/DOWN GlobalHook.*UP Enter.*tap/.test(p.data().inputLog), p.data().inputLog);
 });
 
+await check('Agent QR upload retries incompatible multipart with the same request ID', async () => {
+  const ws = prepareWorkspace('https://example.invalid', TOKEN);
+  try {
+    const attempts = [];
+    const action = { type: 'capture_image', purpose: 'inventory_qr', action_id: 'qr-photo-1', camera_mode: 'wide' };
+    const rt = makeRuntime({ photo: { data: new Uint8Array([1, 2, 3]).buffer, mimeType: 'image/jpeg' },
+      fetch: async (url, init) => {
+        if (String(url).endsWith('/chat')) return Response.json({ status: 'action_required', action });
+        assert(String(url).endsWith('/media'));
+        if (init.body instanceof FormData) {
+          attempts.push(init.body.get('request_id'));
+          throw new TypeError('Multipart transport unavailable');
+        }
+        const body = JSON.parse(init.body);
+        attempts.push(body.request_id);
+        assert(body.action_id === action.action_id && body.image_base64 === 'AQID');
+        return Response.json({ status: 'success', message: 'QR 확인: NW400' });
+      } });
+    const p = await openPage(ws, 'pages/agent/agent.ink', rt);
+    await p.call('sendText', 'QR코드 찍어줘');
+    await p.call('capture');
+    assert(attempts.length === 2 && attempts[0] === attempts[1], 'fallback preserves idempotency key');
+    assert(p.data().view === 'done' && p.data().message.includes('NW400'));
+  } finally {
+    assert(path.dirname(ws) === os.tmpdir() && path.basename(ws).startsWith('aiui-ws-'));
+    fs.rmSync(ws, { recursive: true, force: true });
+  }
+});
+
 await check('RV101 logic: on-device QR decoding resolves the CareSens code without a write', async () => {
   const photo = { data: new ArrayBuffer(1), mimeType: 'image/png' };
   const p = await openPage(AGENT, INV, makeRuntime({ photo, barcodes: [SENSOR] }), { focus: 'qr' });

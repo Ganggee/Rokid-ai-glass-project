@@ -43,7 +43,8 @@ STOP = {"알려줘", "알려", "주세요", "방법", "어떻게", "뭐", "무�
         "do", "i", "to", "a", "is", "it", "제품", "기기", "장치", "사용법"}
 SYNONYMS = {"연결": ("페어링", "연동", "블루투스"), "페어링": ("연결",), "설치": ("장착", "부착", "거치"), "점검": ("확인", "체크"),
             "부속품": ("구성품", "액세서리"), "구성품": ("부속품",), "충전": ("배터리",), "안됨": ("문제", "해결"),
-            "세척": ("청소", "닦"), "보관": ("저장",), "경고": ("주의",), "오류": ("문제", "해결", "표시등")}
+            "세척": ("청소", "닦"), "씻": ("세척", "청소", "닦", "담그"),
+            "물로": ("물에", "담그"), "보관": ("저장",), "경고": ("주의",), "오류": ("문제", "해결", "표시등")}
 
 
 def _strip(word: str) -> str:
@@ -80,6 +81,8 @@ def query_terms(question: str, product: dict | None = None) -> list[str]:
         stem = _strip(w)
         if w in STOP or stem in STOP or w in drop or stem in drop or len(stem) < 2:
             continue
+        if stem.startswith("씻"):
+            stem = "씻"
         content.append(stem)
     if "안됨" in "".join(terms(question)):
         content.append("안됨")

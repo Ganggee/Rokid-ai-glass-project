@@ -592,6 +592,10 @@ export default {
         for (const code of codes) {
           const r = await this.backend.resolveCode(code);
           if (r.ok && r.data.status === 'matched') { this.busy = false; return this.showProduct(r.data.product, 'aiui_qr'); }
+          if (!r.ok) {
+            this.busy = false;
+            return this.applyResolve(r, 'aiui_qr');
+          }
         }
         this.busy = false;
         this.setData({ keySelection: '', view: 'list', busyText: '', message: t.noCode + ': ' + codes[0] });
@@ -635,7 +639,10 @@ export default {
 
   applyResolve(r, useSource = 'aiui') {
     const { t } = this.data;
-    if (!r.ok) { this.setData({ keySelection: '', view: 'list', busyText: '', message: describeError(r, t) }); return; }
+    if (!r.ok) {
+      this.setData({ keySelection: '', view: 'list', busyText: '', message: describeError(r, t) });
+      return;
+    }
     if (r.data.status === 'matched') return this.showProduct(r.data.product, useSource);
     if (r.data.status === 'candidates' && r.data.candidates.length) {
       // Candidates are never a match: the wearer picks one, then the use still needs its own confirmation.
