@@ -241,10 +241,12 @@ def _strip_token(tok: str, known) -> tuple[str, bool]:
 
 def _quantity(c: str) -> tuple[str, dict]:
     item: dict[str, Any] = {"quantity": None, "unit": None, "grams": None}
-    m = re.search(r"(\d+(?:\.\d+)?)\s*(kg|킬로그램|g|그램)(?![a-z])", c, re.I)
+    m = re.search(rf"(\d+(?:\.\d+)?|(?<![가-힣])[{_SINO_CH}]+)\s*(kg|킬로그램|g|그램)(?![a-z])", c, re.I)
     if m:
-        item["grams"] = float(m.group(1)) * (1000 if m.group(2).lower() in ("kg", "킬로그램") else 1)
-        c = (c[:m.start()] + c[m.end():]).strip()
+        number = float(m.group(1)) if m.group(1)[0].isdigit() else sino_to_int(m.group(1))
+        if number is not None:
+            item["grams"] = number * (1000 if m.group(2).lower() in ("kg", "킬로그램") else 1)
+            c = (c[:m.start()] + c[m.end():]).strip()
     m = (re.search(rf"(\d+(?:\.\d+)?|한|하나|두|둘|세|셋|네|넷|다섯|여섯|일곱|여덟|아홉|열|반)\s*({UNITS})(\s*반)?", c)
          or re.search(r"(일|이|삼|사|오)\s*(인분)()", c))
     if m:

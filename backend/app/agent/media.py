@@ -27,7 +27,7 @@ PURPOSES = ("inventory_qr", "product_photo", "meal_before", "meal_after", "workl
 
 def _product_found(conn, p: dict[str, Any], how: str, session) -> Outcome:
     session.state.update(last_product=_short(p), last_candidates=[], domain="inventory")
-    msg = f"{how}: {_name(p)} · 재고 {p['stock_qty']}{_unit(p)}. 사용 처리하려면 수량을 말씀하세요."
+    msg = f"{how}: {_name(p)} · 현재 재고 {p['stock_qty']}{_unit(p)}. 사용 또는 추가를 선택하거나 수량을 말씀하세요."
     return Outcome("data", message=msg, data={"product": _short(p), "identified_by": how})
 
 

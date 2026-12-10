@@ -17,7 +17,7 @@ import { CONFIG } from '../../lib/config.js';
 import { strings } from '../../lib/i18n.js';
 import { newIdempotencyKey } from '../../lib/ids.js';
 import {
-  clearPending, confirmedUse, inventoryBackend, loadPending, reconcilePending,
+  clearPending, confirmedReceipt, confirmedUse, inventoryBackend, loadPending, reconcilePending,
 } from '../../lib/inventory-client.js';
 
 function shortTime(iso) {
@@ -61,6 +61,9 @@ export default {
     products: [],
     product: null,
     quantity: 1,
+    qtyAfter: 0,
+    qtyAction: 'use',
+    qrSelected: false,
     message: '',
     busyText: '',
     candidates: [],
@@ -82,6 +85,8 @@ export default {
 
   onLoad(query) {
     this.focusQr = query && query.focus === 'qr';
+    this.qrProductId = query && query.qrProductId;
+    this.qrAction = query && query.qrAction;
     const t = strings();
     this.backend = inventoryBackend();
     this.busy = false;
@@ -91,6 +96,17 @@ export default {
 
   async onShow() {
     await this.boot();
+    if (this.qrProductId && this.data.view === 'list') {
+      const product = this.data.products.find((item) => item.product_id === this.qrProductId);
+      if (product) {
+        this.qrProductId = '';
+        await this.showProduct(product, 'aiui_qr');
+        if (this.qrAction === 'use') this.startUseQuantity();
+        else if (this.qrAction === 'receipt') this.startReceiptQuantity();
+        this.qrAction = '';
+        return;
+      }
+    }
     if (this.focusQr && this.data.view === 'list') {
       this.keyIndex = 0;
       this.keyView = 'list';
@@ -232,7 +248,8 @@ export default {
     this.useSource = source;
     this.focusQr = false;
     this.setData({ qrHistory: [], busyText: '' });
-    this.setData({ keySelection: '', view: 'detail', product, message: '', candidates: [], statusLine: '' });
+    this.setData({ keySelection: '', view: 'detail', product, qrSelected: source === 'aiui_qr',
+      message: '', candidates: [], statusLine: '' });
     const r = await this.backend.get(product.product_id);
     if (r.ok && this.data.product?.product_id === product.product_id && this.data.view === 'detail') {
       this.setData({ product: r.data });
@@ -264,7 +281,7 @@ export default {
   },
 
   keyOptions() {
-    const { t, products, candidates, view, mode, connState } = this.data;
+    const { t, products, candidates, view, mode, connState, qrSelected } = this.data;
     const productActions = (items) => items.map((product) => [
       product.label || product.product_name, 'selectProduct', { id: product.product_id },
     ]);
@@ -277,7 +294,9 @@ export default {
         return this.focusQr ? [scan, ...productActions(products), ...actions]
           : [...productActions(products), scan, ...actions];
       }
-      case 'detail': return [[t.useOne, 'askUseOne'], [t.history, 'showHistory'], [t.voice, 'voiceCommand'],
+      case 'detail': return [...(qrSelected ? [[t.qrUse, 'startUseQuantity'],
+        ...(mode === 'SERVER' ? [[t.qrReceipt, 'startReceiptQuantity']] : [])] : [[t.useOne, 'askUseOne']]),
+        [t.history, 'showHistory'], [t.voice, 'voiceCommand'],
         ...(mode === 'SERVER' ? [[t.countMode, 'startCount']] : []), [t.back, 'goBack'], ...recheck];
       case 'confirm': return [[t.cancel, 'cancelUse'], [t.confirm, 'confirmUse'], [t.voice, 'voiceCommand']];
       case 'count': return [['-1', 'countMinus1'], ['+1', 'countPlus1'], ['-10', 'countMinus10'], ['+10', 'countPlus10'],
@@ -306,6 +325,7 @@ export default {
       event.preventDefault();
       if (this.busy) return;
       if (view === 'confirm') this.cancelUse();
+      else if (view === 'quantity') this.cancelCount();
       else if (view === 'countConfirm') this.cancelCountApply();
       else if (view === 'count') this.cancelCount();
       else if (view === 'history') this.closeHistory();
@@ -316,6 +336,12 @@ export default {
     if (!['ArrowUp', 'ArrowDown', 'Enter'].includes(code)) return;
     event.preventDefault();
     if (this.busy) return;
+    if (view === 'quantity') {
+      if (code === 'ArrowUp') this.changeQuantity(1);
+      else if (code === 'ArrowDown') this.changeQuantity(-1);
+      else if (acceptEnter(this)) this.reviewQuantity();
+      return;
+    }
     const options = this.keyOptions();
     if (!options.length) return;
     const active = this.keyView === view && this.data.keySelection ? this.keyIndex : 0;
@@ -328,8 +354,45 @@ export default {
   },
 
   // ---------------------------------------------------------------- use flow
+  startUseQuantity() { this.startQuantity('use'); },
+  startReceiptQuantity() { this.startQuantity('receipt'); },
+
+  startQuantity(action) {
+    const { t, product } = this.data;
+    if (!product || this.busy || this.serverUnavailable()) {
+      if (product && this.serverUnavailable()) this.setData({ message: t.offlineBlocked });
+      return;
+    }
+    if (action === 'use' && product.stock_qty < 1) {
+      this.setData({ message: t.errInsufficient });
+      return;
+    }
+    this.countKey = '';
+    this.setData({ view: 'quantity', keySelection: '', quantity: 1, qtyAction: action,
+      qtyAfter: product.stock_qty + (action === 'receipt' ? 1 : -1), countExpected: product.stock_qty,
+      message: '', opStatus: '', opText: '', excelLine: '' });
+  },
+
+  changeQuantity(delta) { this.setQuantity(this.data.quantity + delta); },
+  quantityPlus() { this.changeQuantity(1); },
+  quantityMinus() { this.changeQuantity(-1); },
+  setQuantity(quantity) {
+    const { qtyAction, countExpected } = this.data;
+    const limit = qtyAction === 'use' ? Math.min(countExpected, 1000) : Math.min(1000, 1000000 - countExpected);
+    if (!Number.isInteger(quantity) || limit < 1) return;
+    const next = Math.max(1, Math.min(limit, quantity));
+    this.setData({ quantity: next, qtyAfter: countExpected + (qtyAction === 'receipt' ? next : -next) });
+  },
+
+  reviewQuantity() {
+    if (this.busy || this.data.view !== 'quantity') return;
+    if (this.data.qtyAction === 'use') return this.askUse(this.data.quantity);
+    this.setData({ countQty: this.data.qtyAfter, countDiff: '+' + this.data.quantity });
+    return this.askCountApply();
+  },
+
   askUse(quantity) {
-    if (this.data.view !== 'detail' || !this.data.product || this.busy) return;
+    if (!['detail', 'quantity'].includes(this.data.view) || !this.data.product || this.busy) return;
     if (this.serverUnavailable()) {
       this.setData({ opStatus: 'failed', opText: this.data.t.offlineBlocked, message: this.data.t.offlineBlocked });
       return;
@@ -338,7 +401,8 @@ export default {
     this.pendingKey = newIdempotencyKey('use'); // one key per confirmation screen: double taps reuse it
     this.keyView = 'confirm';
     this.keyIndex = 0;
-    this.setData({ keySelection: this.data.t.cancel, view: 'confirm', quantity: q, message: '', opStatus: '', opText: '', excelLine: '' });
+    this.setData({ keySelection: this.data.t.cancel, view: 'confirm', quantity: q,
+      qtyAfter: Number(this.data.product.stock_qty) - q, message: '', opStatus: '', opText: '', excelLine: '' });
   },
 
   askUseOne() {
@@ -409,7 +473,14 @@ export default {
     }
     this.useSource = op.source || 'aiui';
     this.pendingKey = op.key; // SAME key: the server applies it at most once
-    this.setData({ keySelection: '', view: 'confirm', quantity: op.quantity,
+    if (op.receipt) {
+      this.countKey = op.key;
+      this.setData({ keySelection: '', view: 'countConfirm', qtyAction: 'receipt', quantity: op.quantity,
+        countExpected: op.expected, countQty: op.expected + op.quantity, qtyAfter: op.expected + op.quantity,
+        countDiff: '+' + op.quantity, product });
+      return;
+    }
+    this.setData({ keySelection: '', view: 'confirm', quantity: op.quantity, qtyAfter: product.stock_qty - op.quantity,
       product });
   },
 
@@ -429,7 +500,7 @@ export default {
     if (this.backend.mode !== 'SERVER' || !this.backend.stockCount) { this.setData({ message: t.countNeedServer }); return; }
     if (this.serverUnavailable()) { this.setData({ opStatus: 'failed', opText: t.offlineBlocked, message: t.offlineBlocked }); return; }
     this.countKey = '';
-    this.setData({ keySelection: '', view: 'count', countQty: product.stock_qty, countExpected: product.stock_qty, countDiff: '0',
+    this.setData({ keySelection: '', view: 'count', qtyAction: 'count', countQty: product.stock_qty, countExpected: product.stock_qty, countDiff: '0',
       message: '', opStatus: '', opText: '', excelLine: '' });
   },
 
@@ -461,8 +532,9 @@ export default {
 
   cancelCountApply() {
     if (this.busy) return;
+    if (this.data.qtyAction === 'receipt' && loadPending()) return this.leaveCountPending();
     this.countKey = '';
-    this.setData({ keySelection: '', view: 'count', message: this.data.t.cancelled });
+    this.setData({ keySelection: '', view: this.data.qtyAction === 'receipt' ? 'quantity' : 'count', message: this.data.t.cancelled });
   },
 
   async confirmCount() {
@@ -470,7 +542,9 @@ export default {
     if (this.busy || !product || this.data.view !== 'countConfirm' || !this.countKey) return;
     this.busy = true;
     this.setData({ view: 'busy', busyText: t.saving });
-    const r = await this.backend.stockCount(product.product_id, countQty, countExpected, this.countKey);
+    const receipt = this.data.qtyAction === 'receipt';
+    const r = receipt ? await confirmedReceipt(this.backend, product.product_id, countQty - countExpected, countExpected, this.countKey)
+      : await this.backend.stockCount(product.product_id, countQty, countExpected, this.countKey);
     this.busy = false;
     return this.afterCount(r);
   },
@@ -481,7 +555,8 @@ export default {
       this.countKey = '';
       const p = r.data.product;
       const msg = r.data.status === 'no_change' ? t.countNoChange
-        : t.countDone + ': ' + (r.data.diff > 0 ? '+' : '') + r.data.diff + ' -> ' + p.stock_qty + ' ' + p.unit;
+        : (this.data.qtyAction === 'receipt' ? t.qrReceiptDone : t.countDone) + ': '
+          + (r.data.diff > 0 ? '+' : '') + r.data.diff + ' -> ' + p.stock_qty + ' ' + p.unit;
       this.setData({ keySelection: '', view: 'detail', product: p, busyText: '', message: msg, opStatus: 'done', opText: t.opDone + ' · ' + t.serverSaved + ' · ' + msg });
       await this.loadProducts();
       await this.loadStatusLine(p.product_id);
@@ -499,13 +574,17 @@ export default {
     this.countKey = '';
     if (r.error && r.error.code === 'STOCK_CHANGED_SINCE_VIEW' && r.error.details) {
       const now = r.error.details.stock_qty;
-      this.setData({ keySelection: '', view: 'count', busyText: '', countExpected: now, countDiff: diffText(this.data.countQty, now),
+      const receipt = this.data.qtyAction === 'receipt';
+      this.setData({ keySelection: '', view: receipt ? 'quantity' : 'count', busyText: '', countExpected: now,
+        countDiff: diffText(this.data.countQty, now),
         product: Object.assign({}, this.data.product, { stock_qty: now }),
         message: t.countStockChanged + ' (' + t.stock + ' ' + now + ')', opStatus: 'failed', opText: t.opFailed + ' · ' + t.countStockChanged });
+      if (receipt) this.setQuantity(this.data.quantity);
       return;
     }
     const reason = describeError(r, t);
-    this.setData({ keySelection: '', view: 'count', busyText: '', message: reason, opStatus: 'failed', opText: t.opFailed + ' · ' + reason });
+    this.setData({ keySelection: '', view: this.data.qtyAction === 'receipt' ? 'quantity' : 'count',
+      busyText: '', message: reason, opStatus: 'failed', opText: t.opFailed + ' · ' + reason });
   },
 
   async checkCountStatus() {
@@ -516,6 +595,7 @@ export default {
     this.busy = false;
     if (!s.ok) { this.setData({ message: describeError(s, t) }); return; }
     if (s.data.applied) {
+      if (loadPending()?.key === this.countKey) clearPending();
       return this.afterCount({ ok: true, data: { status: 'adjusted', diff: s.data.transaction.quantity_delta, product: s.data.product } });
     }
     this.setData({ pendingText: t.notApplied, message: t.notApplied });
@@ -529,6 +609,10 @@ export default {
 
   leaveCountPending() {
     this.countKey = '';
+    if (this.data.qtyAction === 'receipt' && loadPending()) {
+      this.setData({ keySelection: '', view: 'pending', pendingText: this.data.t.uncertain });
+      return;
+    }
     return this.goBack();
   },
 
@@ -537,12 +621,16 @@ export default {
     if (this.busy) return;
     if (!speechAvailable()) { this.setData({ message: t.noSpeech }); return; }
     this.setData({ message: t.countVoiceHint });
+    this.busy = true;
     let text = '';
     try {
-      text = await recognizeOnce(CONFIG.SPEECH_LANG, 8000);
+      text = await recognizeOnce(CONFIG.SPEECH_LANG, 8000, (stop) => { this.stopSpeech = stop; });
     } catch (error) {
       this.setData({ message: t.noSpeech + ' (' + String(error && error.message) + ')' });
       return;
+    } finally {
+      this.busy = false;
+      this.stopSpeech = null;
     }
     return this.handleCountText(text);
   },
@@ -552,7 +640,14 @@ export default {
     const { t } = this.data;
     const n = parseCount(text);
     if (n === null) { this.setData({ lastHeard: text, message: t.heard + ': ' + text + ' / ' + t.unrecognized }); return; }
-    this.setCount(n);
+    if (this.data.view === 'quantity') {
+      if (!/^(?:수량(?:은|을)?\s*)?[0-9가-힣]+(?:\s*[가-힣]+){0,3}\s*[.!~]*$/.test(text.trim())
+          || /[A-Za-z]|[+-]|\d\s*\.\s*\d|\d+\D+\d+|에서|중에|말고|마세요|않/.test(text) || n < 1) {
+        this.setData({ lastHeard: text, message: t.qrSayQuantity });
+        return;
+      }
+      this.setQuantity(n);
+    } else this.setCount(n);
     this.setData({ lastHeard: text, message: t.heard + ': ' + text });
   },
 
@@ -795,13 +890,28 @@ export default {
       <text class="label" ink:if="{{qrHistory.length}}">{{t.history}}</text>
       <text ink:for="{{qrHistory}}" ink:key="id" class="label">{{item.line}}</text>
       <view class="actions">
-        <button class="act primary" bindtap="askUseOne">{{t.useOne}}</button>
+        <button class="act primary" ink:if="{{qrSelected}}" bindtap="startUseQuantity">{{t.qrUse}}</button>
+        <button class="act primary" ink:else bindtap="askUseOne">{{t.useOne}}</button>
+        <button class="act" ink:if="{{qrSelected && mode === 'SERVER'}}" bindtap="startReceiptQuantity">{{t.qrReceipt}}</button>
         <button class="act" bindtap="voiceCommand">{{t.voice}}</button>
         <button class="act" bindtap="showHistory">{{t.history}}</button>
         <button class="act" ink:if="{{mode === 'SERVER'}}" bindtap="startCount">{{t.countMode}}</button>
         <button class="act" bindtap="goBack">{{t.back}}</button>
       </view>
       <text class="sub" ink:if="{{statusLine}}">{{statusLine}}</text>
+    </view>
+
+    <view class="body" ink:elif="{{view === 'quantity'}}">
+      <text class="name">{{product.product_name}} · {{qtyAction === 'receipt' ? t.qrReceipt : t.qrUse}}</text>
+      <text class="meta">{{t.stock}} {{countExpected}} → {{qtyAfter}} {{product.unit}}</text>
+      <text class="qty">{{quantity}} {{product.unit}}</text>
+      <text class="label">{{t.qrSwipeQuantity}}</text>
+      <view class="actions">
+        <button class="act" bindtap="quantityMinus">−1</button>
+        <button class="act" bindtap="quantityPlus">+1</button>
+        <button class="act" bindtap="countVoice">{{t.voice}}</button>
+        <button class="act primary" bindtap="reviewQuantity">{{t.qrReview}}</button>
+      </view>
     </view>
 
     <view class="body" ink:elif="{{view === 'count'}}">
@@ -824,7 +934,7 @@ export default {
     </view>
 
     <view class="body" ink:elif="{{view === 'countConfirm'}}">
-      <text class="name">{{t.countConfirmQ}}</text>
+      <text class="name">{{qtyAction === 'receipt' ? t.qrReceiptConfirm : t.countConfirmQ}}</text>
       <text class="meta">{{product.product_name}}: {{countExpected}} -> {{countQty}} ({{countDiff}}) {{product.unit}}</text>
       <view class="actions">
         <button class="act" bindtap="cancelCountApply">{{t.cancel}}</button>
@@ -844,7 +954,7 @@ export default {
     <view class="body" ink:elif="{{view === 'confirm'}}">
       <text class="name">{{t.confirmQ}}</text>
       <text class="meta">{{product.product_name}} x {{quantity}} {{product.unit}}</text>
-      <text class="meta">{{t.stock}} {{product.stock_qty}} {{product.unit}}</text>
+      <text class="meta">{{t.stock}} {{product.stock_qty}} → {{qtyAfter}} {{product.unit}}</text>
       <view class="actions">
         <button class="act" bindtap="cancelUse">{{t.cancel}}</button>
         <button class="act primary" bindtap="confirmUse">{{t.confirm}}</button>

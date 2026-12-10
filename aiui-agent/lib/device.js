@@ -91,3 +91,35 @@ export function speakText(text) {
     return false;
   }
 }
+
+// The shared speak() call has no completion event. An independent player lets
+// follow-up recognition start only after the answer has finished playing.
+export function speakThenListen(text, onCancel) {
+  if (!text || typeof speechSynthesis === 'undefined' || typeof speechSynthesis.synthesize !== 'function'
+      || typeof SpeechSynthesisUtterance !== 'function' || typeof SpeechAudioPlayer !== 'function') {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    let task, player, done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      try { if (player) player.destroy(); } catch (error) { /* resources already released */ }
+      try { if (task) task.abort(); } catch (error) { /* task already ended */ }
+      resolve();
+    };
+    const timer = setTimeout(finish, 18000);
+    onCancel(finish);
+    Promise.resolve().then(() => speechSynthesis.synthesize(new SpeechSynthesisUtterance(String(text))))
+      .then((created) => {
+        if (done) { created.abort(); return; }
+        task = created;
+        player = new SpeechAudioPlayer(task);
+        player.audioPlayer.onEnded(finish);
+        player.audioPlayer.onError(finish);
+        task.onerror = finish;
+        player.play();
+      }).catch(finish);
+  });
+}

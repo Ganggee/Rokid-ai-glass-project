@@ -161,13 +161,16 @@ export default {
       this.pending.attempted = false;
     }
     const n = item.candidates.length + 1;
-    this.pending.choice[idx] = (this.pending.choice[idx] + 1) % n;
-    const c = this.pending.choice[idx];
-    if (!item.original) item.original = { food_name: item.food_name, nutrition_ref_id: item.nutrition_ref_id };
-    if (c === 0) Object.assign(item, item.original);
-    else Object.assign(item, { food_name: item.candidates[c - 1].food_name, nutrition_ref_id: item.candidates[c - 1].id });
-    item.kcal = null;
-    item.grams = item.grams_basis === 'stated' ? item.grams : null;
+    const next = (this.pending.choice[idx] + 1) % n;
+    const choice = item.candidates[next - 1];
+    const original = item.original || { food_name: item.food_name, nutrition_ref_id: item.nutrition_ref_id };
+    const selected = choice ? { food_name: choice.food_name, nutrition_ref_id: choice.id } : original;
+    this.busy = true;
+    const preview = await diaryClient.previewItem({ ...item, ...selected });
+    this.busy = false;
+    if (!preview.ok) { this.setData({ message: describeError(preview, this.data.t) }); return; }
+    this.pending.choice[idx] = next;
+    Object.assign(item, preview.data, { original, candidates: item.candidates });
     this.renderPending();
   },
 

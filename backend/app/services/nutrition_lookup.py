@@ -202,7 +202,8 @@ def match(conn: sqlite3.Connection, label: str, limit: int = 5) -> dict[str, Any
     public, demo = [r for r in cands if not r["is_demo"]], [r for r in cands if r["is_demo"]]
     keep_public = limit - (1 if demo else 0)            # public first, always; the best DEMO row stays reachable last
     cands = public[:keep_public] + demo[: limit - len(public[:keep_public])]
-    return {"exact": _row(chosen) if chosen else None, "candidates": [_row(r) for r in cands]}
+    return {"exact": _row(chosen) if chosen else None, "candidates": [_row(r) for r in cands],
+            "generic_match": chosen is None and any(not r["is_demo"] for r in suggested)}
 
 
 def known_names(conn: sqlite3.Connection) -> set[str]:

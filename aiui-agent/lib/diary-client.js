@@ -3,15 +3,20 @@ import { request } from './api-client.js';
 
 const base = '/api/v1/meal-logs';
 
+function toLogItem(i) {
+  return { food_name: i.food_name, nutrition_ref_id: i.nutrition_ref_id || null,
+    quantity: i.quantity || null, unit: i.unit || null, grams: i.grams_basis === 'stated' ? i.grams : null,
+    spoken_text: i.spoken_text || null };
+}
+
 export const diaryClient = {
   parse(text) { return request(base + '/parse-command', { method: 'POST', json: { text } }); },
+  previewItem(item) { return request(base + '/preview-item', { method: 'POST', json: toLogItem(item) }); },
   save(entry) {
     return request(base, { method: 'POST', json: {
       log_date: entry.date, meal_type: entry.meal_type, idempotency_key: entry.key, confirmed: true,
       source: entry.source || 'voice', utterance: entry.utterance || null,
-      items: entry.items.map((i) => ({ food_name: i.food_name, nutrition_ref_id: i.nutrition_ref_id || null,
-        quantity: i.quantity || null, unit: i.unit || null, grams: i.grams_basis === 'stated' ? i.grams : null,
-        spoken_text: i.spoken_text || null })),
+      items: entry.items.map(toLogItem),
     } });
   },
   list(date, mealType) {
@@ -54,5 +59,7 @@ export function itemLine(i, t) {
   // reference-based kcal is always an estimate
   const kcal = has(i.kcal) ? Math.round(i.kcal) + 'kcal ' + t.estimate : t.kcalUnknown;
   const tag = i.ref_is_demo ? ' [' + t.demo + ']' : (i.nutrition_ref_id ? '' : ' ?');
-  return i.food_name + ' · ' + amount + ' · ' + kcal + tag;
+  const macro = [[i.carbs_g, t.diaryCarbs], [i.protein_g, t.diaryProtein], [i.fat_g, t.diaryFat]]
+    .filter(([value]) => has(value)).map(([value, label]) => label + ' ' + value + 'g');
+  return [i.food_name, amount, kcal, ...macro].join(' · ') + tag;
 }

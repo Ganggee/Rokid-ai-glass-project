@@ -29,6 +29,7 @@ export const agentClient = {
     const body = { session_id: session, request_id: rid(), input_type: inputType || 'voice', message: String(text || '').slice(0, 1000),
       stt_status: (stt && stt.status) || 'ok' };
     if (stt && stt.error) body.stt_error = String(stt.error).slice(0, 60);
+    if (stt && stt.autoListen) body.auto_listening = true;
     if (confirmationId) body.confirmation_id = confirmationId;
     return request('/api/v1/agent/chat', { method: 'POST', json: body, timeoutMs: CONFIG.AGENT_TIMEOUT_MS || 45000 });
   },

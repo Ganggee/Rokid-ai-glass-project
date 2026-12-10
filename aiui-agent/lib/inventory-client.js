@@ -107,10 +107,10 @@ export const serverInventory = {
     return request(base + '/recognition-feedback', { method: 'POST', json: { method, outcome, product_id: productId || null } });
   },
   // Task 1 P1-C. Count = absolute quantity seen; expected = stock shown when counting started.
-  async stockCount(productId, counted, expected, key) {
+  async stockCount(productId, counted, expected, key, receipt = false) {
     return request(base + '/stock-count', { method: 'POST', json: {
       product_id: productId, counted_qty: counted, expected_stock: expected, idempotency_key: key, confirmed: true,
-      client_timestamp: new Date().toISOString() } });
+      client_timestamp: new Date().toISOString(), ...(receipt ? { receipt: true } : {}) } });
   },
   async productStatus(productId) { return request(base + '/products/' + encodeURIComponent(productId) + '/status'); },
   cached() { return readJson(KEYS.cache, null); },
@@ -129,11 +129,21 @@ export function clearPending() { return remove(KEYS.pending); }
 // Returns { ok, data, error, uncertain } — uncertain=true means the server may or
 // may not have applied it; the pending journal is kept for a status check.
 export async function confirmedUse(backend, productId, quantity, key, source = 'aiui') {
-  const journal = savePending({ key, productId, quantity, source, at: new Date().toISOString(), mode: backend.mode });
+  return journaledInventoryChange(backend, { key, productId, quantity, source },
+    () => backend.use(productId, quantity, key, source));
+}
+
+export async function confirmedReceipt(backend, productId, quantity, expected, key) {
+  return journaledInventoryChange(backend, { key, productId, quantity, expected, receipt: true },
+    () => backend.stockCount(productId, expected + quantity, expected, key, true));
+}
+
+async function journaledInventoryChange(backend, operation, submit) {
+  const journal = savePending({ ...operation, at: new Date().toISOString(), mode: backend.mode });
   if (!journal.ok && backend.mode === 'SERVER') {
     return fail('STORAGE', 'Cannot write pending-operation journal: ' + journal.error);
   }
-  const r = await backend.use(productId, quantity, key, source);
+  const r = await submit();
   if (r.ok) { clearPending(); return r; }
   const kind = r.error && r.error.kind;
   if (kind === 'NETWORK' || kind === 'TIMEOUT' || kind === 'BAD_RESPONSE' || (r.status >= 500)) {

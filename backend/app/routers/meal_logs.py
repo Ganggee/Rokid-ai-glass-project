@@ -63,6 +63,11 @@ def parse_command(body: ParseIn, settings: Settings = Depends(get_settings), con
     return meal_diary.parse_command(conn, body.text, now)
 
 
+@router.post("/preview-item")
+def preview_item(body: LogItemIn, conn=Depends(get_conn)):
+    return meal_diary.compute_item(conn, body.model_dump())
+
+
 @router.post("")
 def create(body: LogIn, settings: Settings = Depends(get_settings), conn=Depends(get_conn)):
     """Save a confirmed log. Nutrition is recomputed on the server and stored as a snapshot."""

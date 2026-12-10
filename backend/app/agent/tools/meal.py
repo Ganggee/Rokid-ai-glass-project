@@ -13,7 +13,7 @@ from typing import Any
 
 from ...errors import ApiError
 from ...services import meal_comparison, meal_diary, nutrition_lookup
-from ...services.diary_parser import MEAL_KO
+from ...services.diary_parser import MEAL_KO, normalize_numerals, parse_date, parse_foods, parse_meal
 from .. import confirmations
 from ..grounding import compact, mentioned_quantities, planned_meal
 from .registry import Outcome, Registry, Tool, ToolContext
@@ -57,6 +57,19 @@ def _fmt(v: float | None) -> str:
     return "" if v is None else (str(int(v)) if float(v).is_integer() else str(v))
 
 
+def _spoken_grams(ctx: ToolContext) -> dict[str, float]:
+    text = normalize_numerals(ctx.utterance)
+    day = parse_date(text, _today(ctx))
+    _, meal_words, _ = parse_meal(text)
+    known = nutrition_lookup.known_names(ctx.conn)
+    known_name = lambda value: "".join(value.lower().split()) in known
+    values: dict[str, set[float]] = {}
+    for food in parse_foods(text, day["matched"], meal_words, known_name):
+        if food["grams"] is not None:
+            values.setdefault(compact(food["name"]), set()).add(food["grams"])
+    return {name: next(iter(amounts)) for name, amounts in values.items() if len(amounts) == 1}
+
+
 def create_log_draft(ctx: ToolContext, a: dict[str, Any]) -> Outcome:
     if (ctx.session.state.get("meal_photo_needs_labels")
             and ctx.session.state.get("domain") == "meal"
@@ -77,6 +90,9 @@ def create_log_draft(ctx: ToolContext, a: dict[str, Any]) -> Outcome:
         return Outcome("clarify", error_code="MEAL_NOT_EATEN_YET",
                        message="아직 드시지 않은 식사는 기록하지 않습니다. 드신 뒤에 말씀해 주세요.",
                        clarification={"question": "드신 뒤에 다시 말씀해 주세요.", "options": []})
+    state = ctx.session.state
+    previous = {compact(item["food_name"]): item for item in (state.get("meal_draft") or {}).get("items", [])}
+    grams_by_name = _spoken_grams(ctx)
     items, dropped, warnings = [], [], []
     for it in a.get("items") or []:
         name = it["food_name"]
@@ -87,15 +103,18 @@ def create_log_draft(ctx: ToolContext, a: dict[str, Any]) -> Outcome:
         if q is not None and not _qty_grounded(ctx, float(q)):
             warnings.append(f"quantity_not_said:{name}")
             q = None
-        items.append({"food_name": name, "quantity": q, "unit": it.get("unit"), "grams": it.get("grams")
-                      if it.get("grams") is not None and int(it["grams"]) in mentioned_quantities(ctx.utterance) else None})
+        old = previous.get(compact(name), {})
+        items.append({"food_name": name, "quantity": q, "unit": it.get("unit"),
+                      "grams": grams_by_name.get(compact(name), old.get("grams")),
+                      "nutrition_ref_id": old.get("nutrition_ref_id")})
     meal_type = a.get("meal_type")
     if meal_type and not _meal_grounded(ctx, meal_type):
         meal_type = None  # the model guessed a meal the person did not say
-    st = ctx.session.state
-    st["domain"] = "meal"
+    state["domain"] = "meal"
+    state.pop("meal_reference_choice", None)
+    state["meal_dropped"], state["meal_warnings"] = dropped, warnings
     if items:
-        st["meal_draft"] = {"log_date": d.isoformat(), "meal_type": meal_type, "items": items}
+        state["meal_draft"] = {"log_date": d.isoformat(), "meal_type": meal_type, "items": items}
     if not items:
         return Outcome("clarify", message="무엇을 드셨는지 말씀해 주세요. (예: 밥 반 공기, 김치찌개)",
                        error_code="FOOD_REQUIRED" if not dropped else "FOOD_NOT_GROUNDED",
@@ -104,26 +123,63 @@ def create_log_draft(ctx: ToolContext, a: dict[str, Any]) -> Outcome:
         return Outcome("clarify", message="아침, 점심, 저녁, 간식 중 어느 끼니인가요?", error_code="MEAL_TYPE_REQUIRED",
                        clarification={"question": "어느 끼니인가요?", "options": [
                            {"label": MEAL_KO[k], "value": k} for k in ("breakfast", "lunch", "dinner", "snack")]})
+    return _prepare_diary_confirmation(ctx)
+
+
+def _prepare_diary_confirmation(ctx: ToolContext) -> Outcome:
+    state = ctx.session.state
+    payload = state["meal_draft"]
+    items = payload["items"]
     try:
-        computed = [meal_diary.compute_item(ctx.conn, i) for i in items]
+        computed = [meal_diary.compute_item(ctx.conn, item) for item in items]
     except ApiError as exc:
         return Outcome("error", error_code=exc.code, message=exc.message)
+    for index, item in enumerate(computed):
+        if (not items[index].get("skip_reference_choice") and item["grams"] is not None
+                and item["generic_match"] and item["candidates"]):
+            choices = item["candidates"][:3]
+            state["meal_reference_choice"] = {"index": index, "choices": choices}
+            question = f"{item['food_name']} {_fmt(item['grams'])}g의 부위나 조리법을 선택해 주세요."
+            return Outcome("clarify", message=question, clarification={"question": question, "options":
+                [{"label": option["food_name"], "value": option["id"]} for option in choices] +
+                [{"label": "영양 미정으로 기록", "value": "unknown"}]})
     lines = []
     for c in computed:
-        amt = (_fmt(c["quantity"]) + (c["unit"] or "")) if c["quantity"] is not None else ""
-        kcal = f" 약 {round(c['kcal'])}kcal(추정)" if c["kcal"] is not None else " 열량 계산 불가"
-        lines.append(f"{c['food_name']} {amt}".strip() + kcal)
-    total = [c["kcal"] for c in computed if c["kcal"] is not None]
-    summary = f"{d.isoformat()} {MEAL_KO[meal_type]}: " + ", ".join(lines)
-    payload = {"log_date": d.isoformat(), "meal_type": meal_type, "items": items}
+        amt = f"{_fmt(c['grams'])}g" if c["grams"] is not None else _fmt(c["quantity"]) + (c["unit"] or "")
+        lines.append(f"{c['food_name']} {amt}".strip() + " · " + meal_diary.nutrition_line(c))
+    summary = f"{payload['log_date']} {MEAL_KO[payload['meal_type']]}: " + ", ".join(lines)
     conf = confirmations.create(ctx.conn, ctx.session.session_id, "meal.create_log", payload, summary,
                                 ctx.settings.agent_confirmation_ttl_seconds)
-    msg = summary + (f" (합계 약 {round(sum(total))}kcal, 참고용 추정)" if total else "") + ". 저장할까요?"
+    msg = summary + ". 저장할까요?"
+    dropped = state.get("meal_dropped") or []
+    warnings = state.get("meal_warnings") or []
     if dropped:
         msg += f" (말씀에 없는 음식 {', '.join(dropped)}은(는) 제외)"
     return Outcome("confirm", message=msg, data={"items": computed, "warnings": warnings, "dropped": dropped},
                    confirmation={"id": conf["id"], "action": "meal_create_log", "summary": summary,
                                  "expires_at": conf["expires_at"]})
+
+
+def select_nutrition_reference(ctx: ToolContext) -> Outcome | None:
+    state = ctx.session.state
+    choice = state.get("meal_reference_choice")
+    draft = state.get("meal_draft")
+    if state.get("domain") != "meal" or not choice or not draft:
+        return None
+    text = re.sub(r"(?:으로|로)(?:해줘|해주세요)?$", "", compact(ctx.utterance))
+    item = draft["items"][choice["index"]]
+    matches = [option for option in choice["choices"] if compact(option["food_name"]) == text]
+    if not matches and len(text) >= 3 and text != compact(item["food_name"]):
+        matches = [option for option in choice["choices"] if compact(option["food_name"]).startswith(text)]
+    ref = matches[0] if len(matches) == 1 else None
+    if ref is None and text != "영양미정으로기록":
+        return None
+    if ref is not None:
+        item["nutrition_ref_id"] = ref["id"]
+    else:
+        item["skip_reference_choice"] = True
+    state.pop("meal_reference_choice")
+    return _prepare_diary_confirmation(ctx)
 
 
 @confirmations.executor("meal.create_log")
@@ -137,7 +193,8 @@ def _exec_log(conn, settings, payload: dict[str, Any], key: str) -> dict[str, An
     log = r["log"]
     return {"kind": "meal_log", "log_id": log["id"], "log_date": log["log_date"], "meal_type": log["meal_type"],
             "items": len(log["items"]), "replayed": r["replayed"],
-            "message": f"{log['log_date']} {log['meal_label']} 식사일지를 저장했습니다 (서버 DB 기록, 항목 {len(log['items'])}개)."}
+            "message": f"{log['log_date']} {log['meal_label']} 식사일지를 저장했습니다. " +
+                       " / ".join(f"{item['food_name']} · {meal_diary.nutrition_line(item)}" for item in log["items"])}
 
 
 def get_history(ctx: ToolContext, a: dict[str, Any]) -> Outcome:

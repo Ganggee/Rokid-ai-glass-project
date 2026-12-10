@@ -235,6 +235,26 @@ def test_stock_receipt_confirms_once_and_cannot_be_routed_to_use(agent):
     assert repeated.json()["replayed_execution"] is True and stock(c) == 15
 
 
+def test_automatic_follow_up_cannot_confirm_stock_use(agent):
+    c, mock, _ = agent()
+    mock.script += [call("inventory_prepare_use_stock", product_id="NW400-DEMO", quantity=1)]
+    prepared = say(c, "NW400 1개 사용")
+    r = say(c, "응", auto_listening=True, confirmation_id=prepared["confirmation"]["id"])
+    assert r["error"]["code"] == "EXPLICIT_CONFIRMATION_REQUIRED" and stock(c) == 12
+
+
+def test_direct_receipt_is_positive_and_idempotent(agent):
+    c, _, _ = agent()
+    payload = {"product_id": "NW400-DEMO", "counted_qty": 15, "expected_stock": 12,
+               "idempotency_key": "poc-qr-receipt", "confirmed": True, "receipt": True}
+    route = "/api/v1/inventory/stock-count"
+    assert c.post(route, json={**payload, "counted_qty": 11}).status_code == 422
+    assert c.post(route, json={**payload, "confirmed": False}).status_code == 400 and stock(c) == 12
+    r = c.post(route, json=payload).json()
+    assert r["transaction"]["source"] == "aiui_qr_receipt" and stock(c) == 15
+    assert c.post(route, json=payload).json()["replayed"] and stock(c) == 15
+
+
 @pytest.mark.parametrize("args,why", [
     ({"product_id": "NW400-DEMO", "quantity": 1.5}, "invalid_args"),
     ({"product_id": "NW400-DEMO", "quantity": 0}, "invalid_args"),
@@ -497,6 +517,23 @@ def test_meal_type_must_be_said(agent):
     mock.script += [call("meal_create_log_draft", meal_type="breakfast", items=[{"food_name": "사과", "quantity": 1}])]
     r = say(c, "아침이야")
     assert r["status"] == "confirmation_required"
+
+
+@pytest.mark.parametrize("amount", ["300g", "삼백 그램"])
+def test_spoken_pork_weight_and_explicit_reference_are_saved_with_macros(agent, amount):
+    c, mock, _ = agent()
+    mock.script += [call("meal_create_log_draft", meal_type="breakfast",
+                        items=[{"food_name": "돼지고기"}])]
+    question = say(c, f"돼지고기 {amount} 아침으로 먹었어")
+    assert question["status"] == "clarification_required"
+    assert "삼겹살구이" in [o["label"] for o in question["clarification"]["options"]]
+    r = say(c, "삼겹살로 해줘")
+    assert r["status"] == "confirmation_required" and "300g" in r["message"]
+    assert "탄수화물 0.9g" in r["message"] and "단백질 67.8g" in r["message"]
+    assert say(c, "응")["status"] == "success"
+    stored = c.get("/api/v1/meal-logs", params={"log_date": r["confirmation"]["summary"][:10]}).json()["items"]
+    item = stored[0]["items"][0]
+    assert (item["grams"], item["kcal"], item["carbs_g"], item["protein_g"]) == (300, 1401, 0.9, 67.8)
 
 
 def test_meal_future_date_refused(agent):

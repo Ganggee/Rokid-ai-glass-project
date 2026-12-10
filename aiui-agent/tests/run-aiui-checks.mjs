@@ -278,6 +278,48 @@ await check('RV101 logic: on-device QR decoding resolves the CareSens code witho
   await p.call('onKeyUp', key('Enter'));
   assert(p.data().view === 'detail' && p.data().product.product_id === SENSOR, 'resolve-code matched CareSens');
   assert(p.data().product.stock_qty === 20, 'scan only reads stock');
+  await p.call('startUseQuantity');
+  await p.call('onKeyUp', key('ArrowUp'));
+  await p.call('onKeyUp', key('ArrowUp'));
+  assert(p.data().view === 'quantity' && p.data().quantity === 3 && p.data().qtyAfter === 17);
+  await p.call('handleCountText', '세 개');
+  assert(p.data().quantity === 3 && p.data().product.stock_qty === 20);
+  await p.call('reviewQuantity');
+  assert(p.data().view === 'confirm' && p.data().product.stock_qty === 20);
+  await p.call('confirmUse');
+  assert(p.data().product.stock_qty === 17, 'only confirmation changes stock');
+});
+
+await check('Agent listens for follow-up after answer playback and pauses at confirmation', async () => {
+  const ws = prepareWorkspace('https://example.invalid', TOKEN);
+  try {
+    const calls = [];
+    let ended;
+    const rt = makeRuntime({ speechEnabled: true, speech: ['케어센스 사용', '3개', '응'], tts: true,
+      fetch: async (url, init) => {
+        assert(String(url).endsWith('/chat'));
+        calls.push(JSON.parse(init.body));
+        return Response.json(calls.length === 1 ?
+          { status: 'clarification_required', message: '몇 개요?', clarification: { options: [] } } :
+          { status: 'confirmation_required', message: '3개를 처리할까요?', confirmation: { id: 'confirm-demo' } });
+      } });
+    rt.globals.speechSynthesis.synthesize = async () => ({ abort() {} });
+    rt.globals.SpeechAudioPlayer = class {
+      audioPlayer = { onEnded(fn) { ended = fn; }, onError() {} };
+      play() {}
+      destroy() {}
+    };
+    const p = await openPage(ws, 'pages/agent/agent.ink', rt);
+    await p.call('toggleVoiceLoop');
+    assert(calls.length === 1 && p.data().playing, 'no follow-up while TTS is playing');
+    ended();
+    await tick(40);
+    assert(calls.length === 2 && calls[1].message === '3개' && calls[1].auto_listening);
+    assert(p.data().view === 'confirm' && rt.state.speech[0] === '응');
+  } finally {
+    assert(path.dirname(ws) === os.tmpdir() && path.basename(ws).startsWith('aiui-ws-'));
+    fs.rmSync(ws, { recursive: true, force: true });
+  }
 });
 
 await check('RV101 logic: inventory arrows, Backspace cancellation and repeated Enter', async () => {

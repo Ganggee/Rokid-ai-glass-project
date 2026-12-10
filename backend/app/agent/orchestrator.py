@@ -30,6 +30,7 @@ from .grounding import plain_affirmation, plain_cancel, quantity_reply, redact
 from .llm.base import ImagePart, LLMError, Message, ToolCall, ToolResult, Usage
 from .llm.factory import build_agent_provider
 from .tools import Outcome, ToolArgError, ToolContext, registry, validate_args
+from .tools.meal import select_nutrition_reference
 
 STATUS = {"data": "success", "confirm": "confirmation_required", "action": "action_required",
           "clarify": "clarification_required", "cancelled": "cancelled", "error": "error"}
@@ -202,6 +203,7 @@ def cancel(conn, settings, session_id: str, confirmation_id: str | None, request
         ids = confirmations.cancel(conn, session_id, confirmation_id)
         s.state.pop("pending_action", None)
         s.state.pop("pending_use_quantity", None)
+        s.state.pop("meal_reference_choice", None)
         msg = "취소했습니다. 변경된 데이터는 없습니다." if ids else "취소할 확인 요청이 없습니다. 변경된 데이터는 없습니다."
         resp = _response(s, [Outcome("cancelled", message=msg, data={"cancelled": ids})])
         s.remember("user", "(취소 버튼)")
@@ -262,7 +264,7 @@ def _run_tool(ctx: ToolContext, t: Turn, call, mutated_this_round: list[str]) ->
 
 
 def chat(conn, settings, session_id: str, text: str, *, request_id: str | None = None, input_type: str = "voice",
-         confirmation_id: str | None = None, image: Any = None) -> dict[str, Any]:
+         confirmation_id: str | None = None, image: Any = None, auto_listening: bool = False) -> dict[str, Any]:
     text = (text or "").strip()[:1000]
     with _lock(session_id):
         s = sessions.load(conn, session_id, settings.agent_session_ttl_minutes)
@@ -270,7 +272,7 @@ def chat(conn, settings, session_id: str, text: str, *, request_id: str | None =
         prev = _start(conn, t)
         if prev:
             return prev
-        resp = _chat(conn, settings, s, t, text, input_type, confirmation_id, image)
+        resp = _chat(conn, settings, s, t, text, input_type, confirmation_id, image, auto_listening)
         if resp["status"] != "clarification_required":
             s.state.pop("pending_use_quantity", None)
         if s.expired_previous:
@@ -281,19 +283,23 @@ def chat(conn, settings, session_id: str, text: str, *, request_id: str | None =
         return _finish(conn, t, resp)
 
 
-def _chat(conn, settings, s, t: Turn, text: str, input_type: str, confirmation_id: str | None, image) -> dict[str, Any]:
+def _chat(conn, settings, s, t: Turn, text: str, input_type: str, confirmation_id: str | None, image,
+          auto_listening: bool) -> dict[str, Any]:
     if not text:
         return _error(s, "EMPTY_INPUT", "음성이 인식되지 않았습니다. 다시 말씀해 주세요.")
     pend = confirmations.pending(conn, s.session_id)
     awaiting_use_quantity = s.state.pop("pending_use_quantity", None)
     # deterministic yes / cancel while something is pending (the model never decides that a change is confirmed)
     if pend and plain_affirmation(text):
+        if auto_listening:
+            return _error(s, "EXPLICIT_CONFIRMATION_REQUIRED", "변경하려면 화면의 확인 버튼을 눌러 주세요.")
         if confirmation_id and confirmation_id != pend["id"]:
             return _error(s, confirmations.NOT_PENDING, "화면의 확인 요청이 바뀌었습니다. 새 내용을 확인해 주세요.")
         return _apply_confirm(conn, settings, s, t, pend["id"])
-    if (pend or s.state.get("pending_action") or awaiting_use_quantity) and plain_cancel(text):
+    if (pend or s.state.get("pending_action") or awaiting_use_quantity or s.state.get("meal_reference_choice")) and plain_cancel(text):
         ids = confirmations.cancel(conn, s.session_id)
         s.state.pop("pending_action", None)
+        s.state.pop("meal_reference_choice", None)
         t.tools.append({"name": "cancel", "status": "cancelled"})
         return _response(s, [Outcome("cancelled", message="취소했습니다. 변경된 데이터는 없습니다.", data={"cancelled": ids})])
     if not pend and plain_affirmation(text):
@@ -308,6 +314,11 @@ def _chat(conn, settings, s, t: Turn, text: str, input_type: str, confirmation_i
             outcome, _ = _run_tool(ctx, t, call, [])
             if outcome is not None:
                 return _response(s, [outcome])
+    if not pend and image is None and s.state.get("meal_reference_choice"):
+        outcome = select_nutrition_reference(ToolContext(conn=conn, settings=settings, session=s, utterance=text))
+        if outcome is not None:
+            t.tools.append({"name": "meal.reference_choice", "status": outcome.kind})
+            return _response(s, [outcome])
     try:
         provider = build_agent_provider(settings)
     except LLMError as exc:
