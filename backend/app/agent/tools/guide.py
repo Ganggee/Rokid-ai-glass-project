@@ -29,6 +29,16 @@ def answer_question(ctx: ToolContext, a: dict[str, Any]) -> Outcome:
                       for s in res["steps"]],
             "safety_notes": [n["text"] for n in res["safety_notes"]], "warnings": res["warnings"],
             "is_demo": res["is_demo"], "verified_manual": res["verified_manual"], "disclaimer": res["disclaimer"]}
+    if not res["answerable"] and res["reason"] == "scope_overview":
+        # broad question: keep the product for the follow-up and offer the topics the registered document covers
+        st["last_guide"] = {"product_id": prod.get("product_id"), "product_name": prod.get("name"),
+                            "question": question[:200], "steps": [], "safety_notes": []}
+        data["topics"] = [{k: tp[k] for k in ("section", "title", "version", "page")} for tp in res["topics"]]
+        cite = res["topics"][0]
+        msg = res["answer"] + f" (출처: {cite['title']} v{cite['version']})"
+        return Outcome("clarify", message=msg, data=data, clarification={
+            "question": res["answer"], "options": [{"label": tp["section"][:40], "value": tp["section"][:40]}
+                                                   for tp in res["topics"][:4]]})
     if not res["answerable"]:
         if res["reason"] in ("product_required", "product_ambiguous", "model_ambiguous") and res["product_candidates"]:
             return Outcome("clarify", message=res["answer"], data=data, clarification={

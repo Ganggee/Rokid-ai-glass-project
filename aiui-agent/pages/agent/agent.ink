@@ -13,6 +13,7 @@ import { capturePhoto, detectCodesOnDevice, recognizeOnce, speakText, speakThenL
 import { agentClient, sessionId, statusLabel, transportError } from '../../lib/agent-client.js';
 import { strings } from '../../lib/i18n.js';
 import { acceptEnter, stepSelection } from '../../lib/glass-keys.js';
+import { queryText, transcriptIssue } from '../../lib/voice-router.js';
 
 // SpeechRecognition failure -> stt_status sent to the server (the server answers STT_* without calling the model)
 function sttStatus(error) {
@@ -47,8 +48,10 @@ export default {
     keySelection: '',
   },
 
-  onLoad() {
+  onLoad(query) {
     const t = strings();
+    // sentence spoken on the home screen ("스티렌정 성분 알려줘"): sent once, as voice input, when the page shows
+    this.initialText = query && query.q ? queryText(query.q).slice(0, 1000) : '';
     this.session = sessionId(false);
     this.busy = false;
     this.voiceGeneration = 0;
@@ -58,6 +61,13 @@ export default {
   onShow() {
     this.hidden = false;
     this.setData({ configured: isServerConfigured() });
+    if (this.initialText) {
+      const text = this.initialText;
+      this.initialText = '';
+      if (!this.data.configured) { this.fail('NOT_CONFIGURED', this.data.t.errNotConfigured); return; }
+      this.setData({ heard: text });
+      return this.send(text, 'voice', { status: 'ok' });
+    }
   },
 
   // clear the previous result before every new action, so an old message is never read as the new outcome
@@ -138,6 +148,11 @@ export default {
       return;
     }
     this.setData({ heard: text });
+    if (transcriptIssue(text) === 'non_korean') {
+      if (handsFree) this.stopVoiceLoop();
+      this.setData({ view: 'error', statusText: t.agFailed, errorCode: 'STT_NON_KOREAN', message: t.sttNonKorean });
+      return;
+    }
     await this.send(text, 'voice', { ...stt, autoListen: handsFree });
   },
 

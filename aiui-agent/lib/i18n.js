@@ -103,7 +103,7 @@ const ko = {
   guide: '의료기기 사용가이드',
   gdChooseProduct: '제품을 선택하세요', gdNoDoc: '승인된 문서 없음', gdDocs: '문서', gdDemo: 'DEMO 가상 장치',
   gdAskVoice: '음성 질문', gdAskText: '텍스트 질문', gdChangeProduct: '제품 변경', gdSearching: '매뉴얼 검색 중...',
-  gdNext: '다음', gdPrev: '이전', gdRepeat: '다시 읽어줘', gdSourceBtn: '근거', gdCommand: '음성 명령', gdNewQ: '새 질문',
+  gdNext: '다음', gdPrev: '이전', gdRepeat: '다시 읽어줘', gdSourceBtn: '출처 보기', gdCommand: '음성 명령', gdNewQ: '새 질문',
   gdSource: '출처', gdSafety: '주의(매뉴얼 원문)', gdOtherDoc: '다른 문서 내용이 다를 수 있음 - 근거 확인', gdAsk: '질문',
   gdQuestionHint: '예: 연결이 안 될 때 어디부터 점검해?', gdEnd: '마지막 단계입니다', gdStart: '첫 단계입니다',
   gdProductRequired: '어느 제품인지 먼저 선택하세요', gdModelAmbiguous: '모델을 확인하세요',
@@ -342,6 +342,40 @@ const en = {
   diagKeyHint: 'Press keys (Enter, arrows, Backspace)',
   diagAi: 'On-device AI image', diagAiNeedPhoto: 'Take a photo with Camera first',
 };
+
+// RV101 flow fixes (home voice routing, guide documents, work-log keys, stock count, speech language)
+Object.assign(ko, {
+  heardLabel: '들은 말', sttNonKorean: '한국어가 아닌 말로 인식됨 - 다시 말해 주세요 (실행 안 함)',
+  routeOpening: '여는 중', routeAgent: 'AI 에이전트에 전달',
+  gdOpenDocs: '문서 보기', gdDocsTitle: '등록 문서', gdNoDocs: '등록된 문서가 없습니다', gdSections: '목차',
+  gdNextPage: '다음 쪽', gdPrevPage: '이전 쪽', gdAskAbout: '이 내용 질문', gdBackDocs: '문서 목록',
+  gdScopeTitle: '등록 자료가 다루는 항목 - 골라서 질문하세요', gdProductHint: '음성으로 질문하거나 문서를 여세요',
+  gdPageEmpty: '이 쪽에는 등록된 내용이 없습니다',
+  wlFromVoice: '음성으로 받은 내용 - 확인 후 사용', wlDraftOnly: '초안입니다. 저장 전에는 기록되지 않습니다',
+  wlListTitle: '이전 기록', wlDetailTitle: '기록 상세',
+  countStart: '재고 실사', countPick: '실사할 제품을 고르세요', countBook: '장부 재고', countCounted: '실제 센 수량',
+  countCheckDiff: '차이 확인', countDiffTitle: '장부와 차이', countNotApplied: '장부 재고는 아직 바뀌지 않았습니다',
+  countHelp: '↑↓ 수량 선택 · 확인 = 차이 확인 · 음성: "8개"', countEdit: '수량 다시 입력', countApplyBook: '장부에 반영',
+  countCancelled: '실사를 취소했습니다 - 장부 재고는 그대로입니다', countUnknownProduct: '실사할 제품을 찾지 못했습니다 - 목록에서 고르세요',
+  countSteps: '실사: 제품 선택 → 장부 확인 → 실제 수량 입력 → 차이 확인 → (선택) 장부 반영', countFinish: '끝내기',
+  countEntered: '입력', countNotEntered: '입력 전', countApplyConfirm: '반영 확인',
+});
+Object.assign(en, {
+  heardLabel: 'Heard', sttNonKorean: 'Recognised as non-Korean - please say it again (nothing run)',
+  routeOpening: 'Opening', routeAgent: 'Sent to AI agent',
+  gdOpenDocs: 'Documents', gdDocsTitle: 'Registered documents', gdNoDocs: 'No registered document', gdSections: 'Contents',
+  gdNextPage: 'Next page', gdPrevPage: 'Prev page', gdAskAbout: 'Ask about this', gdBackDocs: 'Document list',
+  gdScopeTitle: 'Topics the registered material covers - pick one', gdProductHint: 'Ask by voice or open a document',
+  gdPageEmpty: 'No registered text on this page',
+  wlFromVoice: 'Heard by voice - check, then use', wlDraftOnly: 'Draft. Not a record until saved',
+  wlListTitle: 'Past logs', wlDetailTitle: 'Log detail',
+  countStart: 'Stock count', countPick: 'Choose the product to count', countBook: 'Book stock', countCounted: 'Counted',
+  countCheckDiff: 'Check difference', countDiffTitle: 'Difference from book', countNotApplied: 'Book stock not changed yet',
+  countHelp: 'Up/Down set qty · Enter = check difference · voice: "8"', countEdit: 'Re-enter qty', countApplyBook: 'Apply to book',
+  countCancelled: 'Count cancelled - book stock unchanged', countUnknownProduct: 'Product not found - choose from the list',
+  countSteps: 'Count: product -> book stock -> counted qty -> difference -> (optional) apply', countFinish: 'Finish',
+  countEntered: 'entered', countNotEntered: 'not entered', countApplyConfirm: 'Apply',
+});
 
 export function strings() {
   return CONFIG.UI_LANG === 'en' ? en : ko;

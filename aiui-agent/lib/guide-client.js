@@ -7,6 +7,9 @@ const base = '/api/v1/guides';
 export const guideClient = {
   health() { return request(base + '/health'); },
   products() { return request(base + '/products'); },
+  manuals(productId) { return request(base + '/manuals?product_id=' + encodeURIComponent(productId)); },
+  outline(documentId) { return request(base + '/manuals/' + encodeURIComponent(documentId) + '/outline'); },
+  page(documentId, page) { return request(base + '/manuals/' + encodeURIComponent(documentId) + '/pages/' + Number(page)); },
   ask(question, productId) {
     return request(base + '/ask', { method: 'POST', json: { question, product_id: productId || null }, timeoutMs: 30000 });
   },
@@ -43,9 +46,15 @@ const REASONS = {
   product_required: 'gdProductRequired', model_ambiguous: 'gdModelAmbiguous', product_ambiguous: 'gdProductRequired',
   product_mismatch: 'gdMismatch', model_mismatch: 'gdModelMismatch', no_approved_manual: 'gdNoManual', not_in_manual: 'gdNotInManual',
   out_of_scope_medical: 'gdOutOfScope', unsafe_request: 'gdUnsafe', unknown_product: 'gdProductRequired',
+  scope_overview: null,
 };
 
 export function reasonText(res, t) {
   const key = REASONS[res.reason];
   return key ? t[key] : (res.answer || '');
+}
+
+// '제목 v판본' for document rows and the HUD header
+export function docLine(d) {
+  return (d.manual_title || d.title || '') + ' v' + (d.manual_version || d.version || '');
 }

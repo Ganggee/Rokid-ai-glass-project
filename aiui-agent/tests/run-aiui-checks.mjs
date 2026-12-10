@@ -540,6 +540,10 @@ if (WITH_SERVER) {
       const { agentScenarios } = await import(pathToFileURL(path.join(here, 'agent-scenarios.mjs')));
       await agentScenarios({ check, assert, tick, openPage, makeRuntime, makeImage, prepareWorkspace, Backend, TOKEN, tmp });
     }
+    {
+      const { rv101FlowScenarios } = await import(pathToFileURL(path.join(here, 'rv101-flow-scenarios.mjs')));
+      await rv101FlowScenarios({ check, assert, tick, openPage, makeRuntime, prepareWorkspace, Backend, TOKEN, ROOT, PYTHON });
+    }
   } finally {
     await backend.stop();
   }

@@ -23,10 +23,11 @@ from typing import Any
 from .. import errors
 from ..db import utcnow, write_transaction
 from ..errors import ApiError
+from ..services import drug_info
 from ..services.diary_parser import get_tz
 from . import confirmations, media, prompts
 from . import session as sessions
-from .grounding import plain_affirmation, plain_cancel, quantity_reply, redact
+from .grounding import non_korean_transcript, plain_affirmation, plain_cancel, quantity_reply, redact
 from .llm.base import ImagePart, LLMError, Message, ToolCall, ToolResult, Usage
 from .llm.factory import build_agent_provider
 from .tools import Outcome, ToolArgError, ToolContext, registry, validate_args
@@ -287,6 +288,11 @@ def _chat(conn, settings, s, t: Turn, text: str, input_type: str, confirmation_i
           auto_listening: bool) -> dict[str, Any]:
     if not text:
         return _error(s, "EMPTY_INPUT", "음성이 인식되지 않았습니다. 다시 말씀해 주세요.")
+    if input_type == "voice" and non_korean_transcript(text):
+        # Chinese characters without any Hangul: the device recogniser picked the wrong language. Never act on it.
+        t.tools.append({"name": "stt_guard", "status": "non_korean"})
+        return _error(s, "STT_NON_KOREAN", f"한국어가 아닌 문장으로 인식되었습니다(\"{text[:30]}\"). 다시 말씀해 주세요. "
+                                           "변경된 데이터는 없습니다.")
     pend = confirmations.pending(conn, s.session_id)
     awaiting_use_quantity = s.state.pop("pending_use_quantity", None)
     # deterministic yes / cancel while something is pending (the model never decides that a change is confirmed)
@@ -318,6 +324,14 @@ def _chat(conn, settings, s, t: Turn, text: str, input_type: str, confirmation_i
         outcome = select_nutrition_reference(ToolContext(conn=conn, settings=settings, session=s, utterance=text))
         if outcome is not None:
             t.tools.append({"name": "meal.reference_choice", "status": outcome.kind})
+            return _response(s, [outcome])
+    if not pend and image is None and (drug_info.find(text) or (drug_info.is_recommendation_request(text) and "약" in text)):
+        # registered medicine named (or a symptom -> medicine/dose request): answered from MFDS permit data in code,
+        # with its source, so the answer never depends on the model choosing the tool
+        ctx = ToolContext(conn=conn, settings=settings, session=s, utterance=text)
+        outcome, _ = _run_tool(ctx, t, ToolCall(t.request_id, "drug_lookup_permit",
+                                                {"product_name": text[:60], "question": text[:200]}), [])
+        if outcome is not None:
             return _response(s, [outcome])
     try:
         provider = build_agent_provider(settings)

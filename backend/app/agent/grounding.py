@@ -116,3 +116,14 @@ def planned_meal(text: str) -> bool:
     """'점심에 밥 먹을 거야' / '내일 계란 먹을게' talk about a meal not eaten yet: never logged as eaten."""
     return bool(_PLANNED.search(text or ""))
 
+
+
+_HAN = re.compile(r"[㐀-䶿一-鿿豈-﫿]")
+_HANGUL = re.compile(r"[가-힣ᄀ-ᇿ㄰-㆏]")
+
+
+def non_korean_transcript(text: str) -> bool:
+    """Speech text that has Chinese characters and no Hangul at all: the recogniser chose the wrong language
+    (Korean PoC). English-only text ("open AI agent") is not rejected."""
+    t = text or ""
+    return bool(_HAN.search(t)) and not _HANGUL.search(t)

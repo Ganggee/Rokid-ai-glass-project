@@ -26,6 +26,8 @@ CATALOG = (
      "aliases": ("닥터눈", "dr.noon", "dr noon", "drnoon"), "family_aliases": ()},
     {"product_id": "TOPCON-NW400", "name": "Topcon TRC-NW400", "family": "Topcon", "model": "NW400",
      "aliases": ("trc-nw400", "nw400", "nw 400", "엔더블유 사백"), "family_aliases": ()},
+    {"product_id": "GLIA-STETHOSCOPE", "name": "글리아 청진기", "family": "Glia", "model": "Glia Stethoscope",
+     "aliases": ("글리아 청진기", "글리아청진기", "glia stethoscope"), "family_aliases": ("글리아", "glia")},
     {"product_id": "DEMO-X100", "name": "DEMO 가상 장치 X100", "family": "DEMO", "model": "X100",
      "aliases": ("x100", "가상 장치 x100", "demo x100"), "family_aliases": ()},
     {"product_id": "DEMO-Y200", "name": "DEMO 가상 장치 Y200", "family": "DEMO", "model": "Y200",
