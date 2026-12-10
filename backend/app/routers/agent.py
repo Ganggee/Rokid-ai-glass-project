@@ -40,6 +40,7 @@ class ChatIn(BaseModel):
     stt_status: Literal["ok", "empty", "error", "unavailable", "timeout"] = "ok"
     stt_error: Optional[str] = Field(default=None, max_length=60)
     confirmation_id: Optional[str] = Field(default=None, max_length=64, description="confirmation shown on the HUD, if any")
+    auto_listening: bool = Field(default=False, description="automatic follow-up speech may not confirm a data change")
 
 
 class ConfirmIn(BaseModel):
@@ -75,7 +76,7 @@ def chat(body: ChatIn, settings: Settings = Depends(get_settings), conn=Depends(
         resp = orchestrator._error(s, code, msg + (f" ({body.stt_error})" if body.stt_error else ""), retryable=True)
         return orchestrator._finish(conn, t, resp)
     return orchestrator.chat(conn, settings, body.session_id, body.message, request_id=body.request_id,
-                             input_type=body.input_type, confirmation_id=body.confirmation_id)
+                             input_type=body.input_type, confirmation_id=body.confirmation_id, auto_listening=body.auto_listening)
 
 
 @router.post("/media", openapi_extra={"requestBody": {"content": {

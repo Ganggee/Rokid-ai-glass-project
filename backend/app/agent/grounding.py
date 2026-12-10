@@ -17,6 +17,11 @@ _COUNTERS = r"(개|박스|상자|팩|매|장|ea|pcs?|box(es)?|통|세트|병|봉
 _ARABIC = re.compile(r"(?<![A-Za-z0-9\-_.])(\d{1,4})(?![A-Za-z0-9\-_])")
 _NATIVE_RE = re.compile(r"(?<![가-힣])(" + "|".join(sorted(_NATIVE, key=len, reverse=True)) + r")\s*" + _COUNTERS + r"?")
 _SINO_RE = re.compile(r"(?<![가-힣])(" + "|".join(_SINO) + r")\s*" + _COUNTERS)
+_QUANTITY_REPLY = re.compile(
+    r"(?:[0-9]{1,4}|" + "|".join((*_NATIVE, *_SINO)) + r")\s*(?:개|ea|pcs?)?"
+    r"\s*(?:요|예요|이에요|입니다)?[.!~]*",
+    re.I,
+)
 _ALL_FORMS = re.compile(r"(?<![가-힣])(하나|한|두|둘|세|셋)\s*(개|박스)?\s*(다|전부|모두)?")
 
 # negated use: "안 썼어", "사용하지 않았어", "하나도 사용 안 했어", "쓴 적 없어"
@@ -44,6 +49,14 @@ def mentioned_quantities(text: str) -> set[int]:
 
 def negated_use(text: str) -> bool:
     return bool(_NEG_USE.search(text or ""))
+
+
+def quantity_reply(text: str) -> int | None:
+    """A standalone count can answer a previously grounded stock-use question."""
+    if not _QUANTITY_REPLY.fullmatch(text.strip()):
+        return None
+    quantities = mentioned_quantities(text)
+    return next(iter(quantities)) if len(quantities) == 1 else None
 
 
 _USE_VERB = re.compile(r"(사용(?!법|\s*방법|\s*설명)|썼|씀|쓴|쓸게|차감|소모|빼|\buse|\bconsum)", re.I)
@@ -103,3 +116,14 @@ def planned_meal(text: str) -> bool:
     """'점심에 밥 먹을 거야' / '내일 계란 먹을게' talk about a meal not eaten yet: never logged as eaten."""
     return bool(_PLANNED.search(text or ""))
 
+
+
+_HAN = re.compile(r"[㐀-䶿一-鿿豈-﫿]")
+_HANGUL = re.compile(r"[가-힣ᄀ-ᇿ㄰-㆏]")
+
+
+def non_korean_transcript(text: str) -> bool:
+    """Speech text that has Chinese characters and no Hangul at all: the recogniser chose the wrong language
+    (Korean PoC). English-only text ("open AI agent") is not rejected."""
+    t = text or ""
+    return bool(_HAN.search(t)) and not _HANGUL.search(t)

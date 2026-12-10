@@ -19,6 +19,7 @@ from ..services import image_recognition, meal_comparison, meal_recognition, qr_
 from ..services import inventory_service as inv
 from ..services.image_io import IncomingImage
 from .tools.inventory import _name, _short, _unit
+from .tools.meal import finish_photo_analysis
 from .tools.registry import Outcome
 
 PURPOSES = ("inventory_qr", "product_photo", "meal_before", "meal_after", "worklog_photo")
@@ -26,7 +27,7 @@ PURPOSES = ("inventory_qr", "product_photo", "meal_before", "meal_after", "workl
 
 def _product_found(conn, p: dict[str, Any], how: str, session) -> Outcome:
     session.state.update(last_product=_short(p), last_candidates=[], domain="inventory")
-    msg = f"{how}: {_name(p)} · 재고 {p['stock_qty']}{_unit(p)}. 사용 처리하려면 수량을 말씀하세요."
+    msg = f"{how}: {_name(p)} · 현재 재고 {p['stock_qty']}{_unit(p)}. 사용 또는 추가를 선택하거나 수량을 말씀하세요."
     return Outcome("data", message=msg, data={"product": _short(p), "identified_by": how})
 
 
@@ -85,13 +86,19 @@ def handle(conn, settings, session, purpose: str, *, code: str | None, image: In
                        message=f"제품을 식별하지 못했습니다 ({_evidence_reason(r['evidence'])}). 다시 촬영하거나 제품명을 말씀하세요.",
                        data={"stage": "identify", "evidence": r["evidence"]})
     if purpose == "meal_before":
-        sid = meal_comparison.create_session(conn, "agent")["id"]
+        sid = meal_comparison.create_session(conn, "agent")["session_id"]
         meal_comparison.save_photo(conn, settings.upload_dir, sid, "before", image)
-        st.update(domain="meal", meal_session_id=sid, meal_analyzed=False, meal_recognized=[])
+        st.update(domain="meal", meal_session_id=sid, meal_analyzed=False, meal_recognized=[],
+                  meal_photo_needs_labels=True, meal_photo_candidates=[])
         rec = meal_recognition.recognize(conn, settings, settings.upload_dir, sid, source="external_vlm")
-        names = [f["label_ko"] for f in rec["foods"]]
+        st["meal_photo_candidates"] = [
+            {"label": f["label_ko"], "before_region": f.get("region"), "region_source": f.get("region_source"),
+             "nutrition_ref_id": (f.get("nutrition") or {}).get("exact_ref_id"), "ai_label": f["label_ko"],
+             "recognition_source": rec["recognition_source"], "recognition_id": rec["recognition_id"]} for f in rec["foods"]
+        ]
+        names = [item["label"] for item in st["meal_photo_candidates"]]
         st["meal_recognized"] = names
-        st["meal_recognition_id"] = rec["recognition_id"]
+        st["meal_photo_needs_labels"] = not names
         if names:
             tag = " [DEMO]" if rec["is_demo"] else ""
             msg = f"식전 사진 저장. AI 추정 음식{tag}: {', '.join(names)} (확인 필요). 식사 후 '식후 사진 찍어줘'라고 말씀하세요."
@@ -105,24 +112,14 @@ def handle(conn, settings, session, purpose: str, *, code: str | None, image: In
         if not sid:
             return Outcome("error", error_code="BEFORE_PHOTO_REQUIRED", message="식전 사진이 없습니다. 식전 사진부터 촬영하세요.")
         meal_comparison.save_photo(conn, settings.upload_dir, sid, "after", image)
-        names = st.get("meal_recognized") or []
         if not meal_comparison.get_session(conn, sid).get("items"):
-            if not names:
+            items = st.get("meal_photo_candidates") or []
+            if not items:
+                st["meal_photo_needs_labels"] = True
                 return Outcome("clarify", message="식후 사진 저장. 비교할 음식 이름이 없습니다. 드신 음식 이름을 말씀해 주세요.",
                                error_code="FOOD_LABELS_REQUIRED", clarification={"question": "어떤 음식이었나요?", "options": []})
-            meal_comparison.set_items(conn, sid, [{"label": n, "recognition_source": "external_vlm", "ai_label": n,
-                                                    "recognition_id": st.get("meal_recognition_id")} for n in names])
-        res = meal_comparison.analyze(conn, settings.upload_dir, sid)
-        st["meal_analyzed"] = True
-        parts = []
-        for f in res["foods"]:
-            r = f.get("estimated_consumed_ratio")
-            parts.append(f"{f['label']} " + (f"약 {round(r * 100)}% 섭취" if r is not None else "섭취량 계산 불가"))
-        msg = ("식후 비교(2D 사진 추정, 실제 무게 아님): " + ", ".join(parts) +
-               ". 식사일지에 저장하려면 끼니를 말씀해 주세요.")
-        return Outcome("data", message=msg, data={"meal_session_id": sid, "foods": [
-            {k: f.get(k) for k in ("label", "estimated_consumed_ratio", "estimated_consumed_grams", "kcal", "intake_status")}
-            for f in res["foods"]], "is_estimate": True})
+            meal_comparison.set_items(conn, sid, items)
+        return finish_photo_analysis(conn, settings, st, sid)
     if purpose == "worklog_photo":
         wid = st.get("worklog_id")
         if not wid:

@@ -140,6 +140,45 @@ def test_sessions_are_isolated(agent):
 
 
 # ------------------------------------------------------------------ server-side guards against wrong model output
+@pytest.mark.parametrize("reply", ["3개", "세 개요.", "삼 개입니다"])
+def test_stock_use_quantity_reply_prepares_exact_count_without_llm(agent, reply):
+    c, mock, _ = agent()
+    mock.script += [call("inventory_prepare_use_stock", product_id="NW400-DEMO", quantity=1)]
+    r = say(c, "NW400 사용했어")
+    assert r["status"] == "clarification_required"
+    r = say(c, reply)
+    assert r["status"] == "confirmation_required" and r["confirmation"]["quantity"] == 3
+    assert len(mock.calls) == 1 and r["llm"]["calls"] == 0 and stock(c) == 12
+    assert say(c, "응")["status"] == "success" and stock(c) == 9
+
+
+def test_stock_use_quantity_reply_does_not_reopen_cancelled_request(agent):
+    c, mock, _ = agent()
+    mock.script += [call("inventory_prepare_use_stock", product_id="NW400-DEMO", quantity=1),
+                    {"text": "어떤 제품을 말씀하시는 건가요?"}]
+    assert say(c, "NW400 사용했어")["status"] == "clarification_required"
+    assert say(c, "취소")["status"] == "cancelled"
+    r = say(c, "3개")
+    assert r["confirmation"] is None and len(mock.calls) == 2 and stock(c) == 12
+
+
+def test_stock_use_quantity_question_remembers_product(agent):
+    c, mock, _ = agent()
+    mock.script += [call("agent_ask_user", question="NW400을 몇 개 사용하셨나요?")]
+    assert say(c, "NW400 사용했어")["status"] == "clarification_required"
+    r = say(c, "3개")
+    assert r["status"] == "confirmation_required" and r["confirmation"]["product_id"] == "NW400-DEMO"
+    assert r["confirmation"]["quantity"] == 3 and len(mock.calls) == 1 and stock(c) == 12
+
+
+def test_stock_use_quantity_question_does_not_guess_between_products(agent):
+    c, mock, _ = agent()
+    mock.script += [call("agent_ask_user", question="몇 개를 사용하셨나요?"),
+                    {"text": "어떤 제품을 말씀하시는 건가요?"}]
+    assert say(c, "NW400하고 하이카디 사용했어")["status"] == "clarification_required"
+    assert say(c, "3개")["confirmation"] is None and len(mock.calls) == 2 and stock(c) == 12
+
+
 @pytest.mark.parametrize("text,args,code", [
     ("NW400 1개 사용", {"product_id": "NW400-DEMO", "quantity": 400}, "QUANTITY_REQUIRED"),  # model-number digits
     ("NW400 사용했어", {"product_id": "NW400-DEMO", "quantity": 1}, "QUANTITY_REQUIRED"),   # quantity not said
@@ -168,14 +207,52 @@ def test_bare_yes_without_pending_never_reaches_a_tool(agent):
     assert r["status"] == "clarification_required" and len(mock.calls) == 0 and stock(c, "CARE-SENS-AIR-SENSOR") == 20
 
 
-def test_quantity_said_but_wrong_choice_still_needs_confirmation(agent):
-    """Known limit (reported): '센서 3개 중에 1개 사용' - both 3 and 1 were said, so a model that picks 3 passes the
-    word check. The person sees '3개' on the confirmation and nothing changes unless they confirm it."""
+def test_stock_use_selects_the_used_quantity_after_partitive(agent):
     c, mock, _ = agent()
     mock.script += [call("inventory_prepare_use_stock", product_id="CARE-SENS-AIR-SENSOR", quantity=3)]
     r = say(c, "센서 3개 중에 1개 사용")
-    assert r["status"] == "confirmation_required" and "3" in r["confirmation"]["summary"]
+    assert r["status"] == "confirmation_required" and r["confirmation"]["quantity"] == 1
     assert stock(c, "CARE-SENS-AIR-SENSOR") == 20
+
+
+def test_mixed_stock_quantities_need_clarification(agent):
+    c, mock, _ = agent()
+    mock.script += [call("inventory_prepare_use_stock", product_id="NW400-DEMO", quantity=1)]
+    r = say(c, "NW400 1개랑 하이카디 2개 사용")
+    assert r["status"] == "clarification_required" and not r["confirmation"]
+    assert stock(c) == 12
+
+
+def test_stock_receipt_confirms_once_and_cannot_be_routed_to_use(agent):
+    c, mock, _ = agent()
+    mock.script += [call("inventory_prepare_use_stock", product_id="NW400-DEMO", quantity=3),
+                    call("inventory_prepare_receive_stock", product_id="NW400-DEMO", quantity=3)]
+    assert say(c, "NW400 3개 입고")["confirmation"] is None
+    r = say(c, "NW400 3개 입고")
+    assert r["status"] == "confirmation_required" and r["confirmation"]["quantity"] == 3 and stock(c) == 12
+    assert say(c, "응")["status"] == "success" and stock(c) == 15
+    repeated = c.post("/api/v1/agent/confirm", json={"session_id": "sess-1", "confirmation_id": r["confirmation"]["id"]})
+    assert repeated.json()["replayed_execution"] is True and stock(c) == 15
+
+
+def test_automatic_follow_up_cannot_confirm_stock_use(agent):
+    c, mock, _ = agent()
+    mock.script += [call("inventory_prepare_use_stock", product_id="NW400-DEMO", quantity=1)]
+    prepared = say(c, "NW400 1개 사용")
+    r = say(c, "응", auto_listening=True, confirmation_id=prepared["confirmation"]["id"])
+    assert r["error"]["code"] == "EXPLICIT_CONFIRMATION_REQUIRED" and stock(c) == 12
+
+
+def test_direct_receipt_is_positive_and_idempotent(agent):
+    c, _, _ = agent()
+    payload = {"product_id": "NW400-DEMO", "counted_qty": 15, "expected_stock": 12,
+               "idempotency_key": "poc-qr-receipt", "confirmed": True, "receipt": True}
+    route = "/api/v1/inventory/stock-count"
+    assert c.post(route, json={**payload, "counted_qty": 11}).status_code == 422
+    assert c.post(route, json={**payload, "confirmed": False}).status_code == 400 and stock(c) == 12
+    r = c.post(route, json=payload).json()
+    assert r["transaction"]["source"] == "aiui_qr_receipt" and stock(c) == 15
+    assert c.post(route, json=payload).json()["replayed"] and stock(c) == 15
 
 
 @pytest.mark.parametrize("args,why", [
@@ -346,6 +423,28 @@ def _png(qr_text: str | None = None) -> bytes:
     return buf.tobytes()
 
 
+def test_meal_photo_without_vision_continues_after_spoken_label(agent):
+    c, mock, _ = agent(food_vision_provider="none")
+    mock.script += [call("meal_analyze_photo", phase="before"), call("meal_analyze_photo", phase="after"),
+                    call("meal_create_log_draft", meal_type="lunch", items=[{"food_name": "밥"}])]
+    sid = "meal-photo-label"
+
+    def upload_photo(phase):
+        action = say(c, f"{phase} 사진 찍어줘", sid=sid)["action"]
+        r = c.post("/api/v1/agent/media", data={"session_id": sid, "purpose": action["purpose"],
+                   "action_id": action["action_id"]}, files={"file": ("test.png", _png(), "image/png")})
+        assert r.status_code == 200
+        return r.json()
+
+    before = upload_photo("식전")
+    assert before["result"]["ai_mode"] == "AI_OFF_MANUAL"
+    assert upload_photo("식후")["status"] == "clarification_required"
+    analyzed = say(c, "점심은 밥", sid=sid)
+    assert analyzed["status"] == "success" and not analyzed["confirmation"]
+    assert analyzed["result"]["meal_session_id"] == before["result"]["meal_session_id"]
+    assert analyzed["result"]["foods"][0]["label"] == "밥"
+
+
 def test_qr_voice_command_to_product(agent):
     c, mock, _ = agent()
     mock.script += [call("inventory_scan_qr")]
@@ -420,6 +519,23 @@ def test_meal_type_must_be_said(agent):
     assert r["status"] == "confirmation_required"
 
 
+@pytest.mark.parametrize("amount", ["300g", "삼백 그램"])
+def test_spoken_pork_weight_and_explicit_reference_are_saved_with_macros(agent, amount):
+    c, mock, _ = agent()
+    mock.script += [call("meal_create_log_draft", meal_type="breakfast",
+                        items=[{"food_name": "돼지고기"}])]
+    question = say(c, f"돼지고기 {amount} 아침으로 먹었어")
+    assert question["status"] == "clarification_required"
+    assert "삼겹살구이" in [o["label"] for o in question["clarification"]["options"]]
+    r = say(c, "삼겹살로 해줘")
+    assert r["status"] == "confirmation_required" and "300g" in r["message"]
+    assert "탄수화물 0.9g" in r["message"] and "단백질 67.8g" in r["message"]
+    assert say(c, "응")["status"] == "success"
+    stored = c.get("/api/v1/meal-logs", params={"log_date": r["confirmation"]["summary"][:10]}).json()["items"]
+    item = stored[0]["items"][0]
+    assert (item["grams"], item["kcal"], item["carbs_g"], item["protein_g"]) == (300, 1401, 0.9, 67.8)
+
+
 def test_meal_future_date_refused(agent):
     c, mock, _ = agent()
     mock.script += [call("meal_create_log_draft", log_date="2999-01-01", meal_type="lunch", items=[{"food_name": "밥"}])]
@@ -435,6 +551,15 @@ def test_meal_history(agent):
 
 
 # ------------------------------------------------------------------ TASK 3 manuals
+def test_manual_washing_paraphrase_finds_water_warning(agent):
+    c, mock, _ = agent(manuals=True)
+    question = "X100 물로 씻어도 돼?"
+    mock.script += [call("guide_answer_question", question=question, product_id="DEMO-X100")]
+    r = say(c, question)
+    assert r["result"]["answerable"]
+    assert "담그지" in r["message"]
+
+
 def test_manual_answer_is_verbatim_with_citation_and_followup(agent):
     c, mock, _ = agent(manuals=True)
     mock.script += [call("guide_answer_question", question="X100 연결이 안 되면 어떻게 해?", product_id="DEMO-X100")]
@@ -457,6 +582,25 @@ def test_manual_medical_question_refused(agent):
 
 
 # ------------------------------------------------------------------ TASK 4 work log
+def test_worklog_date_is_grounded_and_shown_and_saved_record_can_be_read(agent):
+    c, mock, _ = agent()
+    mock.script += [call("worklog_create_draft"), {"error": "timeout"},
+                    call("worklog_update_draft", location="데모 병원 A", work_date="2026-01-01"), {"error": "timeout"},
+                    call("worklog_update_draft", work_date="1900-01-01"), {"error": "timeout"},
+                    call("worklog_get_history")]
+    first = say(c, "센서 두 개 교체했음")
+    day = first["result"]["preview"]["work_date"]
+    edited = say(c, "장소는 데모 병원 A야")
+    assert edited["result"]["preview"]["work_date"] == day and day in edited["message"]
+    corrected = say(c, "날짜는 어제로 바꿔 줘")
+    from datetime import date, timedelta
+    previous = (date.fromisoformat(day) - timedelta(days=1)).isoformat()
+    assert corrected["result"]["preview"]["work_date"] == previous and previous in corrected["confirmation"]["summary"]
+    assert say(c, "응")["status"] == "success"
+    read = say(c, "어제 쓴 업무일지 보여줘")
+    assert len(read["result"]["logs"]) == 1 and read["result"]["logs"][0]["work_date"] == previous
+
+
 def test_worklog_draft_grounded_and_confirmed(agent):
     c, mock, s = agent()
     text = ("오늘 병원에 방문해서 케어센스 센서 세 개를 확인했는데, 한 개는 불량이고 나머지 두 개는 정상 작동했어. "

@@ -4,11 +4,14 @@ from __future__ import annotations
 from typing import Any
 
 from .. import confirmations
+from .inventory import remember_quantity_question
 from .registry import Outcome, Registry, Tool, ToolContext
 
 
 def ask_user(ctx: ToolContext, a: dict[str, Any]) -> Outcome:
     opts = [{"label": o, "value": o} for o in (a.get("options") or [])][:5]
+    if not opts:
+        remember_quantity_question(ctx, a["question"])
     return Outcome("clarify", message=a["question"], clarification={"question": a["question"], "options": opts})
 
 
@@ -17,7 +20,8 @@ def cancel_pending(ctx: ToolContext, a: dict[str, Any]) -> Outcome:
     had_action = ctx.session.state.pop("pending_action", None) is not None
     if ids or had_action:
         return Outcome("cancelled", message="취소했습니다. 변경된 데이터는 없습니다.", data={"cancelled": ids})
-    return Outcome("cancelled", message="취소할 진행 중인 작업이 없습니다. 변경된 데이터는 없습니다.", data={"cancelled": []})
+    # nothing was pending (e.g. a negation like "안 썼어" routed here): report a plain no-op, not a cancellation
+    return Outcome("data", message="진행 중인 작업이 없습니다. 변경된 데이터는 없습니다.", data={"cancelled": []})
 
 
 def register(reg: Registry) -> None:

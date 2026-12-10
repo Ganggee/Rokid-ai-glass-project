@@ -24,6 +24,10 @@ CATALOG = (
      "aliases": ("케어센스 에어", "caresens air", "케어센스에어"), "family_aliases": ("케어센스", "caresens")},
     {"product_id": "DR-NOON", "name": "닥터눈", "family": "닥터눈", "model": "Dr.Noon",
      "aliases": ("닥터눈", "dr.noon", "dr noon", "drnoon"), "family_aliases": ()},
+    {"product_id": "TOPCON-NW400", "name": "Topcon TRC-NW400", "family": "Topcon", "model": "NW400",
+     "aliases": ("trc-nw400", "nw400", "nw 400", "엔더블유 사백"), "family_aliases": ()},
+    {"product_id": "GLIA-STETHOSCOPE", "name": "글리아 청진기", "family": "Glia", "model": "Glia Stethoscope",
+     "aliases": ("글리아 청진기", "글리아청진기", "glia stethoscope"), "family_aliases": ("글리아", "glia")},
     {"product_id": "DEMO-X100", "name": "DEMO 가상 장치 X100", "family": "DEMO", "model": "X100",
      "aliases": ("x100", "가상 장치 x100", "demo x100"), "family_aliases": ()},
     {"product_id": "DEMO-Y200", "name": "DEMO 가상 장치 Y200", "family": "DEMO", "model": "Y200",
@@ -41,7 +45,8 @@ STOP = {"알려줘", "알려", "주세요", "방법", "어떻게", "뭐", "무�
         "do", "i", "to", "a", "is", "it", "제품", "기기", "장치", "사용법"}
 SYNONYMS = {"연결": ("페어링", "연동", "블루투스"), "페어링": ("연결",), "설치": ("장착", "부착", "거치"), "점검": ("확인", "체크"),
             "부속품": ("구성품", "액세서리"), "구성품": ("부속품",), "충전": ("배터리",), "안됨": ("문제", "해결"),
-            "세척": ("청소", "닦"), "보관": ("저장",), "경고": ("주의",), "오류": ("문제", "해결", "표시등")}
+            "세척": ("청소", "닦"), "씻": ("세척", "청소", "닦", "담그"),
+            "물로": ("물에", "담그"), "보관": ("저장",), "경고": ("주의",), "오류": ("문제", "해결", "표시등")}
 
 
 def _strip(word: str) -> str:
@@ -78,6 +83,8 @@ def query_terms(question: str, product: dict | None = None) -> list[str]:
         stem = _strip(w)
         if w in STOP or stem in STOP or w in drop or stem in drop or len(stem) < 2:
             continue
+        if stem.startswith("씻"):
+            stem = "씻"
         content.append(stem)
     if "안됨" in "".join(terms(question)):
         content.append("안됨")

@@ -13,7 +13,9 @@ export const CONFIG = {
   API_BASE_URL: '',
   API_TOKEN: '',
   UI_LANG: 'ko', // 'ko' | 'en' — switch to 'en' if Korean glyphs do not render on the device
-  SPEECH_LANG: '', // '' = host default. 'ko-KR' support is NOT VERIFIED on RV101.
+  // Recognition language passed to SpeechRecognition.lang (documented writable property). Korean PoC: 'ko-KR'.
+  // Whether the RV101 host honours it is NOT VERIFIED; pages also reject Chinese-only transcripts and ask again.
+  SPEECH_LANG: 'ko-KR', // '' = host default
   REQUEST_TIMEOUT_MS: 15000,
   UPLOAD_TIMEOUT_MS: 45000,
   UPLOAD_MODE: 'auto', // 'auto' | 'multipart' | 'base64'

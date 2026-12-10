@@ -98,7 +98,7 @@ export async function task3Scenarios(ctx) {
       await p.call('selectProduct', { id: 'DEMO-X100' });
       await be.stop();
       await p.call('ask', '설치 방법');
-      assert(p.data().view === 'ask' && /서버 연결 안 됨|No server/.test(p.data().message), 'offline: ' + p.data().message);
+      assert(['ask', 'product'].includes(p.data().view) && /서버 연결 안 됨|No server/.test(p.data().message), 'offline: ' + p.data().message);
       await be.start();
     });
   } finally {

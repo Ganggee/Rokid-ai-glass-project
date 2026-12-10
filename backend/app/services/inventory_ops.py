@@ -20,7 +20,7 @@ STOCK_CHANGED = "STOCK_CHANGED_SINCE_VIEW"
 # ------------------------------------------------------------------ stock count (실사)
 def stock_count(conn: sqlite3.Connection, *, product_id: str, counted_qty: int, expected_stock: int,
                 idempotency_key: str, confirmed: bool, note: str | None = None,
-                client_timestamp: str | None = None) -> dict[str, Any]:
+                client_timestamp: str | None = None, source: str = "stock_count") -> dict[str, Any]:
     """Set stock to the physically counted quantity, recorded as ONE 'adjust' transaction (source 'stock_count').
 
     expected_stock = the stock the wearer saw when counting. If it changed meanwhile (someone used one),
@@ -35,7 +35,7 @@ def stock_count(conn: sqlite3.Connection, *, product_id: str, counted_qty: int, 
         existing = conn.execute("SELECT * FROM inventory_transactions WHERE idempotency_key = ?",
                                 (idempotency_key,)).fetchone()
         if existing is not None:
-            if (existing["product_id"] != product_id or existing["source"] != "stock_count"
+            if (existing["product_id"] != product_id or existing["source"] != source
                     or existing["stock_after"] != counted_qty):
                 raise ApiError(409, errors.IDEMPOTENCY_KEY_REUSED, "This idempotency_key was already used for a different request.",
                                {"existing_transaction_id": existing["id"]})
@@ -58,8 +58,8 @@ def stock_count(conn: sqlite3.Connection, *, product_id: str, counted_qty: int, 
             """INSERT INTO inventory_transactions
                (product_id, tx_type, quantity_delta, stock_before, stock_after, idempotency_key, source,
                 client_timestamp, note, created_at)
-               VALUES (?, 'adjust', ?, ?, ?, ?, 'stock_count', ?, ?, ?)""",
-            (product_id, diff, current, counted_qty, idempotency_key, client_timestamp, note, now)).lastrowid
+               VALUES (?, 'adjust', ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (product_id, diff, current, counted_qty, idempotency_key, source, client_timestamp, note, now)).lastrowid
         tx = conn.execute("SELECT * FROM inventory_transactions WHERE id = ?", (tx_id,)).fetchone()
         p = conn.execute("SELECT * FROM products WHERE product_id = ?", (product_id,)).fetchone()
         return {"status": "adjusted", "diff": diff, "product": _product(p), "transaction": _tx(tx), "replayed": False}

@@ -16,8 +16,10 @@ import { capturePhoto, detectCodesOnDevice, recognizeOnce, speechAvailable } fro
 import { CONFIG } from '../../lib/config.js';
 import { strings } from '../../lib/i18n.js';
 import { newIdempotencyKey } from '../../lib/ids.js';
+import { parseStocktake, stripCodes } from '../../lib/stocktake.js';
+import { queryText, transcriptIssue } from '../../lib/voice-router.js';
 import {
-  clearPending, confirmedUse, inventoryBackend, loadPending, reconcilePending,
+  clearPending, confirmedReceipt, confirmedUse, inventoryBackend, loadPending, reconcilePending,
 } from '../../lib/inventory-client.js';
 
 function shortTime(iso) {
@@ -57,10 +59,15 @@ export default {
     t: {},
     mode: 'LOCAL',
     modeText: '',
-    view: 'list', // list | detail | confirm | busy | pending | candidates | history | count | countConfirm | countPending
+    // list | detail | confirm | busy | pending | candidates | history | countPick | count | countDiff | countConfirm | countPending
+    view: 'list',
+    countEntered: false,
     products: [],
     product: null,
     quantity: 1,
+    qtyAfter: 0,
+    qtyAction: 'use',
+    qrSelected: false,
     message: '',
     busyText: '',
     candidates: [],
@@ -82,6 +89,11 @@ export default {
 
   onLoad(query) {
     this.focusQr = query && query.focus === 'qr';
+    this.qrProductId = query && query.qrProductId;
+    this.qrAction = query && query.qrAction;
+    // home voice route: count = "NW400 실제 수량은 8개야" / "재고실사 시작", cmd = "케어센스 센서 재고 알려줘"
+    this.countText = query && query.count ? queryText(query.count).slice(0, 200) : '';
+    this.cmdText = query && query.cmd ? queryText(query.cmd).slice(0, 200) : '';
     const t = strings();
     this.backend = inventoryBackend();
     this.busy = false;
@@ -91,6 +103,28 @@ export default {
 
   async onShow() {
     await this.boot();
+    if (this.countText && this.data.view === 'list') {
+      const text = this.countText;
+      this.countText = '';
+      return this.startCountFromText(text);
+    }
+    if (this.cmdText && this.data.view === 'list') {
+      const text = this.cmdText;
+      this.cmdText = '';
+      this.setData({ lastHeard: text });
+      return this.handleCommandText(text, 'list');
+    }
+    if (this.qrProductId && this.data.view === 'list') {
+      const product = this.data.products.find((item) => item.product_id === this.qrProductId);
+      if (product) {
+        this.qrProductId = '';
+        await this.showProduct(product, 'aiui_qr');
+        if (this.qrAction === 'use') this.startUseQuantity();
+        else if (this.qrAction === 'receipt') this.startReceiptQuantity();
+        this.qrAction = '';
+        return;
+      }
+    }
     if (this.focusQr && this.data.view === 'list') {
       this.keyIndex = 0;
       this.keyView = 'list';
@@ -232,7 +266,8 @@ export default {
     this.useSource = source;
     this.focusQr = false;
     this.setData({ qrHistory: [], busyText: '' });
-    this.setData({ keySelection: '', view: 'detail', product, message: '', candidates: [], statusLine: '' });
+    this.setData({ keySelection: '', view: 'detail', product, qrSelected: source === 'aiui_qr',
+      message: '', candidates: [], statusLine: '' });
     const r = await this.backend.get(product.product_id);
     if (r.ok && this.data.product?.product_id === product.product_id && this.data.view === 'detail') {
       this.setData({ product: r.data });
@@ -264,7 +299,7 @@ export default {
   },
 
   keyOptions() {
-    const { t, products, candidates, view, mode, connState } = this.data;
+    const { t, products, candidates, view, mode, connState, qrSelected } = this.data;
     const productActions = (items) => items.map((product) => [
       product.label || product.product_name, 'selectProduct', { id: product.product_id },
     ]);
@@ -272,17 +307,24 @@ export default {
     switch (view) {
       case 'list': {
         const scan = [t.scanQr, 'scanQr'];
-        const actions = [[t.photoId, 'identifyByPhoto'], [t.voice, 'voiceCommand'],
+        const actions = [...(mode === 'SERVER' ? [[t.countStart, 'startCountPick']] : []), [t.photoId, 'identifyByPhoto'], [t.voice, 'voiceCommand'],
           [t.refresh, 'loadProducts'], [t.diag, 'openDiag'], ...recheck];
         return this.focusQr ? [scan, ...productActions(products), ...actions]
           : [...productActions(products), scan, ...actions];
       }
-      case 'detail': return [[t.useOne, 'askUseOne'], [t.history, 'showHistory'], [t.voice, 'voiceCommand'],
+      case 'detail': return [...(qrSelected ? [[t.qrUse, 'startUseQuantity'],
+        ...(mode === 'SERVER' ? [[t.qrReceipt, 'startReceiptQuantity']] : [])] : [[t.useOne, 'askUseOne']]),
+        [t.history, 'showHistory'], [t.voice, 'voiceCommand'],
         ...(mode === 'SERVER' ? [[t.countMode, 'startCount']] : []), [t.back, 'goBack'], ...recheck];
       case 'confirm': return [[t.cancel, 'cancelUse'], [t.confirm, 'confirmUse'], [t.voice, 'voiceCommand']];
-      case 'count': return [['-1', 'countMinus1'], ['+1', 'countPlus1'], ['-10', 'countMinus10'], ['+10', 'countPlus10'],
-        [t.voice, 'countVoice'], [t.countApply, 'askCountApply'], [t.back, 'cancelCount']];
-      case 'countConfirm': return [[t.cancel, 'cancelCountApply'], [t.confirm, 'confirmCount']];
+      case 'countPick': return [...products.map((p) => [p.product_name, 'pickCountProduct', { id: p.product_id }]), [t.back, 'goBack']];
+      // the counted quantity is only a number on the HUD until "check difference"; nothing is sent here
+      case 'count': return [[t.countCheckDiff, 'checkCountDiff'], ['+1', 'countPlus1'], ['-1', 'countMinus1'],
+        ['+10', 'countPlus10'], ['-10', 'countMinus10'], [t.voice, 'countVoice'], [t.cancel, 'cancelCount']];
+      case 'countDiff': return this.data.countQty === this.data.countExpected
+        ? [[t.countFinish, 'finishCount'], [t.countEdit, 'editCount']]
+        : [[t.countEdit, 'editCount'], [t.countApplyBook, 'askCountApply'], [t.cancel, 'cancelCount']];
+      case 'countConfirm': return [[t.cancel, 'cancelCountApply'], [this.data.qtyAction === 'receipt' ? t.confirm : t.countApplyConfirm, 'confirmCount']];
       case 'pending': return [[t.checkStatus, 'checkPending'], [t.retry, 'retryPending'], [t.back, 'discardPending']];
       case 'countPending': return [[t.checkStatus, 'checkCountStatus'], [t.retry, 'retryCount'], [t.back, 'leaveCountPending']];
       case 'candidates': return [...productActions(candidates), [t.manualSelect, 'manualFallback']];
@@ -306,8 +348,10 @@ export default {
       event.preventDefault();
       if (this.busy) return;
       if (view === 'confirm') this.cancelUse();
+      else if (view === 'quantity') this.cancelCount();
       else if (view === 'countConfirm') this.cancelCountApply();
-      else if (view === 'count') this.cancelCount();
+      else if (view === 'count' || view === 'countDiff') this.cancelCount();
+      else if (view === 'countPick') this.goBack();
       else if (view === 'history') this.closeHistory();
       else if (view === 'countPending') this.leaveCountPending();
       else this.goBack();
@@ -316,6 +360,12 @@ export default {
     if (!['ArrowUp', 'ArrowDown', 'Enter'].includes(code)) return;
     event.preventDefault();
     if (this.busy) return;
+    if (view === 'quantity') {
+      if (code === 'ArrowUp') this.changeQuantity(1);
+      else if (code === 'ArrowDown') this.changeQuantity(-1);
+      else if (acceptEnter(this)) this.reviewQuantity();
+      return;
+    }
     const options = this.keyOptions();
     if (!options.length) return;
     const active = this.keyView === view && this.data.keySelection ? this.keyIndex : 0;
@@ -328,8 +378,45 @@ export default {
   },
 
   // ---------------------------------------------------------------- use flow
+  startUseQuantity() { this.startQuantity('use'); },
+  startReceiptQuantity() { this.startQuantity('receipt'); },
+
+  startQuantity(action) {
+    const { t, product } = this.data;
+    if (!product || this.busy || this.serverUnavailable()) {
+      if (product && this.serverUnavailable()) this.setData({ message: t.offlineBlocked });
+      return;
+    }
+    if (action === 'use' && product.stock_qty < 1) {
+      this.setData({ message: t.errInsufficient });
+      return;
+    }
+    this.countKey = '';
+    this.setData({ view: 'quantity', keySelection: '', quantity: 1, qtyAction: action,
+      qtyAfter: product.stock_qty + (action === 'receipt' ? 1 : -1), countExpected: product.stock_qty,
+      message: '', opStatus: '', opText: '', excelLine: '' });
+  },
+
+  changeQuantity(delta) { this.setQuantity(this.data.quantity + delta); },
+  quantityPlus() { this.changeQuantity(1); },
+  quantityMinus() { this.changeQuantity(-1); },
+  setQuantity(quantity) {
+    const { qtyAction, countExpected } = this.data;
+    const limit = qtyAction === 'use' ? Math.min(countExpected, 1000) : Math.min(1000, 1000000 - countExpected);
+    if (!Number.isInteger(quantity) || limit < 1) return;
+    const next = Math.max(1, Math.min(limit, quantity));
+    this.setData({ quantity: next, qtyAfter: countExpected + (qtyAction === 'receipt' ? next : -next) });
+  },
+
+  reviewQuantity() {
+    if (this.busy || this.data.view !== 'quantity') return;
+    if (this.data.qtyAction === 'use') return this.askUse(this.data.quantity);
+    this.setData({ countQty: this.data.qtyAfter, countDiff: '+' + this.data.quantity });
+    return this.askCountApply();
+  },
+
   askUse(quantity) {
-    if (this.data.view !== 'detail' || !this.data.product || this.busy) return;
+    if (!['detail', 'quantity'].includes(this.data.view) || !this.data.product || this.busy) return;
     if (this.serverUnavailable()) {
       this.setData({ opStatus: 'failed', opText: this.data.t.offlineBlocked, message: this.data.t.offlineBlocked });
       return;
@@ -338,7 +425,8 @@ export default {
     this.pendingKey = newIdempotencyKey('use'); // one key per confirmation screen: double taps reuse it
     this.keyView = 'confirm';
     this.keyIndex = 0;
-    this.setData({ keySelection: this.data.t.cancel, view: 'confirm', quantity: q, message: '', opStatus: '', opText: '', excelLine: '' });
+    this.setData({ keySelection: this.data.t.cancel, view: 'confirm', quantity: q,
+      qtyAfter: Number(this.data.product.stock_qty) - q, message: '', opStatus: '', opText: '', excelLine: '' });
   },
 
   askUseOne() {
@@ -409,7 +497,14 @@ export default {
     }
     this.useSource = op.source || 'aiui';
     this.pendingKey = op.key; // SAME key: the server applies it at most once
-    this.setData({ keySelection: '', view: 'confirm', quantity: op.quantity,
+    if (op.receipt) {
+      this.countKey = op.key;
+      this.setData({ keySelection: '', view: 'countConfirm', qtyAction: 'receipt', quantity: op.quantity,
+        countExpected: op.expected, countQty: op.expected + op.quantity, qtyAfter: op.expected + op.quantity,
+        countDiff: '+' + op.quantity, product });
+      return;
+    }
+    this.setData({ keySelection: '', view: 'confirm', quantity: op.quantity, qtyAfter: product.stock_qty - op.quantity,
       product });
   },
 
@@ -429,13 +524,77 @@ export default {
     if (this.backend.mode !== 'SERVER' || !this.backend.stockCount) { this.setData({ message: t.countNeedServer }); return; }
     if (this.serverUnavailable()) { this.setData({ opStatus: 'failed', opText: t.offlineBlocked, message: t.offlineBlocked }); return; }
     this.countKey = '';
-    this.setData({ keySelection: '', view: 'count', countQty: product.stock_qty, countExpected: product.stock_qty, countDiff: '0',
-      message: '', opStatus: '', opText: '', excelLine: '' });
+    this.setData({ keySelection: '', view: 'count', qtyAction: 'count', countQty: product.stock_qty, countExpected: product.stock_qty, countDiff: '0',
+      countEntered: false, message: t.countHelp, opStatus: '', opText: '', excelLine: '' });
+  },
+
+  // stock count from the list: choose the product first
+  startCountPick() {
+    const { t } = this.data;
+    if (this.busy) return;
+    if (this.backend.mode !== 'SERVER' || !this.backend.stockCount) { this.setData({ message: t.countNeedServer }); return; }
+    this.keyView = 'countPick';
+    this.keyIndex = 0;
+    this.setData({ keySelection: '', view: 'countPick', product: null, message: t.countSteps });
+  },
+
+  async pickCountProduct(event) {
+    const id = (event && event.id) || (event && event.currentTarget && event.currentTarget.dataset && event.currentTarget.dataset.id);
+    const product = this.data.products.find((p) => p.product_id === id);
+    if (!product || this.busy) return;
+    await this.showProduct(product);
+    this.startCount();
+  },
+
+  // "재고실사 시작" / "NW400 실사할래" / "NW400 실제 수량은 8개야": same flow as the menu, never applied by itself
+  async startCountFromText(text) {
+    const { t } = this.data;
+    if (transcriptIssue(text) === 'non_korean') { this.setData({ lastHeard: text, message: t.sttNonKorean }); return; }
+    const st = parseStocktake(text, this.data.products);
+    const product = st.product || (this.data.view !== 'list' && this.data.view !== 'countPick' ? this.data.product : null);
+    if (!product) {
+      this.startCountPick();
+      this.setData({ lastHeard: text, message: t.heard + ': ' + text + ' · ' + (/[A-Za-z]+\s?\d/.test(text) ? t.countUnknownProduct : t.countPick) });
+      return;
+    }
+    if (!this.data.product || this.data.product.product_id !== product.product_id || this.data.view === 'list' || this.data.view === 'countPick') {
+      await this.showProduct(product);
+    }
+    if (this.data.view !== 'count') this.startCount();
+    if (this.data.view !== 'count') return;  // server unavailable etc.: startCount left a message
+    this.setData({ lastHeard: text });
+    if (st.quantity !== null && st.quantity !== undefined) {
+      this.setCount(st.quantity);
+      this.setData({ countEntered: true });
+      return this.checkCountDiff();
+    }
+    this.setData({ message: t.heard + ': ' + text + ' · ' + t.countHelp });
+  },
+
+  checkCountDiff() {
+    if (this.busy || this.data.view !== 'count') return;
+    this.keyView = 'countDiff';
+    this.keyIndex = 0;
+    this.setData({ keySelection: '', view: 'countDiff', countEntered: true, message: this.data.t.countNotApplied });
+  },
+
+  editCount() {
+    if (this.busy) return;
+    this.countKey = '';
+    this.keyView = 'count';
+    this.keyIndex = 0;
+    this.setData({ keySelection: '', view: 'count', message: this.data.t.countHelp });
+  },
+
+  finishCount() {
+    if (this.busy) return;
+    this.countKey = '';
+    this.setData({ keySelection: '', view: 'detail', message: this.data.t.countNoChange });
   },
 
   setCount(n) {
     const q = Math.max(0, Math.min(1000000, n));
-    this.setData({ countQty: q, countDiff: diffText(q, this.data.countExpected) });
+    this.setData({ countQty: q, countDiff: diffText(q, this.data.countExpected), countEntered: true });
   },
   countPlus1() { this.setCount(this.data.countQty + 1); },
   countMinus1() { this.setCount(this.data.countQty - 1); },
@@ -445,7 +604,8 @@ export default {
   cancelCount() {
     if (this.busy) return;
     this.countKey = '';
-    this.setData({ keySelection: '', view: 'detail', message: this.data.t.cancelled });
+    const counting = this.data.qtyAction === 'count';
+    this.setData({ keySelection: '', view: 'detail', message: counting ? this.data.t.countCancelled : this.data.t.cancelled });
   },
 
   askCountApply() {
@@ -461,8 +621,11 @@ export default {
 
   cancelCountApply() {
     if (this.busy) return;
+    if (this.data.qtyAction === 'receipt' && loadPending()) return this.leaveCountPending();
     this.countKey = '';
-    this.setData({ keySelection: '', view: 'count', message: this.data.t.cancelled });
+    const receipt = this.data.qtyAction === 'receipt';
+    this.setData({ keySelection: '', view: receipt ? 'quantity' : 'countDiff',
+      message: receipt ? this.data.t.cancelled : this.data.t.cancelled + ' · ' + this.data.t.countNotApplied });
   },
 
   async confirmCount() {
@@ -470,7 +633,9 @@ export default {
     if (this.busy || !product || this.data.view !== 'countConfirm' || !this.countKey) return;
     this.busy = true;
     this.setData({ view: 'busy', busyText: t.saving });
-    const r = await this.backend.stockCount(product.product_id, countQty, countExpected, this.countKey);
+    const receipt = this.data.qtyAction === 'receipt';
+    const r = receipt ? await confirmedReceipt(this.backend, product.product_id, countQty - countExpected, countExpected, this.countKey)
+      : await this.backend.stockCount(product.product_id, countQty, countExpected, this.countKey);
     this.busy = false;
     return this.afterCount(r);
   },
@@ -481,7 +646,8 @@ export default {
       this.countKey = '';
       const p = r.data.product;
       const msg = r.data.status === 'no_change' ? t.countNoChange
-        : t.countDone + ': ' + (r.data.diff > 0 ? '+' : '') + r.data.diff + ' -> ' + p.stock_qty + ' ' + p.unit;
+        : (this.data.qtyAction === 'receipt' ? t.qrReceiptDone : t.countDone) + ': '
+          + (r.data.diff > 0 ? '+' : '') + r.data.diff + ' -> ' + p.stock_qty + ' ' + p.unit;
       this.setData({ keySelection: '', view: 'detail', product: p, busyText: '', message: msg, opStatus: 'done', opText: t.opDone + ' · ' + t.serverSaved + ' · ' + msg });
       await this.loadProducts();
       await this.loadStatusLine(p.product_id);
@@ -499,13 +665,17 @@ export default {
     this.countKey = '';
     if (r.error && r.error.code === 'STOCK_CHANGED_SINCE_VIEW' && r.error.details) {
       const now = r.error.details.stock_qty;
-      this.setData({ keySelection: '', view: 'count', busyText: '', countExpected: now, countDiff: diffText(this.data.countQty, now),
+      const receipt = this.data.qtyAction === 'receipt';
+      this.setData({ keySelection: '', view: receipt ? 'quantity' : 'count', busyText: '', countExpected: now,
+        countDiff: diffText(this.data.countQty, now),
         product: Object.assign({}, this.data.product, { stock_qty: now }),
         message: t.countStockChanged + ' (' + t.stock + ' ' + now + ')', opStatus: 'failed', opText: t.opFailed + ' · ' + t.countStockChanged });
+      if (receipt) this.setQuantity(this.data.quantity);
       return;
     }
     const reason = describeError(r, t);
-    this.setData({ keySelection: '', view: 'count', busyText: '', message: reason, opStatus: 'failed', opText: t.opFailed + ' · ' + reason });
+    this.setData({ keySelection: '', view: this.data.qtyAction === 'receipt' ? 'quantity' : 'count',
+      busyText: '', message: reason, opStatus: 'failed', opText: t.opFailed + ' · ' + reason });
   },
 
   async checkCountStatus() {
@@ -516,6 +686,7 @@ export default {
     this.busy = false;
     if (!s.ok) { this.setData({ message: describeError(s, t) }); return; }
     if (s.data.applied) {
+      if (loadPending()?.key === this.countKey) clearPending();
       return this.afterCount({ ok: true, data: { status: 'adjusted', diff: s.data.transaction.quantity_delta, product: s.data.product } });
     }
     this.setData({ pendingText: t.notApplied, message: t.notApplied });
@@ -529,6 +700,10 @@ export default {
 
   leaveCountPending() {
     this.countKey = '';
+    if (this.data.qtyAction === 'receipt' && loadPending()) {
+      this.setData({ keySelection: '', view: 'pending', pendingText: this.data.t.uncertain });
+      return;
+    }
     return this.goBack();
   },
 
@@ -537,12 +712,16 @@ export default {
     if (this.busy) return;
     if (!speechAvailable()) { this.setData({ message: t.noSpeech }); return; }
     this.setData({ message: t.countVoiceHint });
+    this.busy = true;
     let text = '';
     try {
-      text = await recognizeOnce(CONFIG.SPEECH_LANG, 8000);
+      text = await recognizeOnce(CONFIG.SPEECH_LANG, 8000, (stop) => { this.stopSpeech = stop; });
     } catch (error) {
       this.setData({ message: t.noSpeech + ' (' + String(error && error.message) + ')' });
       return;
+    } finally {
+      this.busy = false;
+      this.stopSpeech = null;
     }
     return this.handleCountText(text);
   },
@@ -550,9 +729,22 @@ export default {
   // Also used for typed text in the Simulator and by tests. Never applies anything by itself.
   handleCountText(text) {
     const { t } = this.data;
-    const n = parseCount(text);
+    if (transcriptIssue(text) === 'non_korean') { this.setData({ lastHeard: text, message: t.heardLabel + ': ' + text + ' · ' + t.sttNonKorean }); return; }
+    if (this.data.view === 'count') {
+      // "NW400 실제 수량은 8개야" while counting another product: switch to the named product first
+      const st = parseStocktake(text, this.data.products);
+      if (st.product && this.data.product && st.product.product_id !== this.data.product.product_id) return this.startCountFromText(text);
+    }
+    const n = parseCount(stripCodes(text));
     if (n === null) { this.setData({ lastHeard: text, message: t.heard + ': ' + text + ' / ' + t.unrecognized }); return; }
-    this.setCount(n);
+    if (this.data.view === 'quantity') {
+      if (!/^(?:수량(?:은|을)?\s*)?[0-9가-힣]+(?:\s*[가-힣]+){0,3}\s*[.!~]*$/.test(text.trim())
+          || /[A-Za-z]|[+-]|\d\s*\.\s*\d|\d+\D+\d+|에서|중에|말고|마세요|않/.test(text) || n < 1) {
+        this.setData({ lastHeard: text, message: t.qrSayQuantity });
+        return;
+      }
+      this.setQuantity(n);
+    } else this.setCount(n);
     this.setData({ lastHeard: text, message: t.heard + ': ' + text });
   },
 
@@ -592,6 +784,10 @@ export default {
         for (const code of codes) {
           const r = await this.backend.resolveCode(code);
           if (r.ok && r.data.status === 'matched') { this.busy = false; return this.showProduct(r.data.product, 'aiui_qr'); }
+          if (!r.ok) {
+            this.busy = false;
+            return this.applyResolve(r, 'aiui_qr');
+          }
         }
         this.busy = false;
         this.setData({ keySelection: '', view: 'list', busyText: '', message: t.noCode + ': ' + codes[0] });
@@ -635,7 +831,10 @@ export default {
 
   applyResolve(r, useSource = 'aiui') {
     const { t } = this.data;
-    if (!r.ok) { this.setData({ keySelection: '', view: 'list', busyText: '', message: describeError(r, t) }); return; }
+    if (!r.ok) {
+      this.setData({ keySelection: '', view: 'list', busyText: '', message: describeError(r, t) });
+      return;
+    }
     if (r.data.status === 'matched') return this.showProduct(r.data.product, useSource);
     if (r.data.status === 'candidates' && r.data.candidates.length) {
       // Candidates are never a match: the wearer picks one, then the use still needs its own confirmation.
@@ -702,8 +901,18 @@ export default {
       return;
     }
 
+    if (transcriptIssue(text) === 'non_korean') {
+      this.setData({ message: t.heardLabel + ': ' + text + ' · ' + t.sttNonKorean });
+      return;
+    }
+
     // 음성 명령어 공백 제거 및 소문자 변환
     const command = String(text).toLowerCase().replace(/\s+/g, '');
+
+    // 재고 실사 (실제 수량 입력 -> 차이 확인. 장부 반영은 별도 확인)
+    if (/(실사|실제수량|세어보니|세보니|재고조사)/.test(command) && this.backend.mode === 'SERVER') {
+      return this.startCountFromText(text);
+    }
 
     // QR코드 및 바코드 촬영
     if (
@@ -764,7 +973,10 @@ export default {
     <button class="act small" ink:if="{{mode === 'SERVER' && connState !== 'CONNECTED' && view !== 'busy'}}" bindtap="recheck">{{t.recheck}}</button>
 
     <view class="body" ink:if="{{view === 'list'}}">
-      <button class="act" bindtap="scanQr">{{t.scanQr}}</button>
+      <view class="actions">
+        <button class="act" bindtap="scanQr">{{t.scanQr}}</button>
+        <button class="act" ink:if="{{mode === 'SERVER'}}" bindtap="startCountPick">{{t.countStart}}</button>
+      </view>
       <text class="label">{{t.products}}</text>
       <scroll-view class="list" scroll-y="true">
         <button ink:for="{{products}}" class="row" data-id="{{item.product_id}}" bindtap="selectProduct">{{item.product_name}} · {{item.stock_qty}} {{item.unit}}</button>
@@ -788,7 +1000,9 @@ export default {
       <text class="label" ink:if="{{qrHistory.length}}">{{t.history}}</text>
       <text ink:for="{{qrHistory}}" ink:key="id" class="label">{{item.line}}</text>
       <view class="actions">
-        <button class="act primary" bindtap="askUseOne">{{t.useOne}}</button>
+        <button class="act primary" ink:if="{{qrSelected}}" bindtap="startUseQuantity">{{t.qrUse}}</button>
+        <button class="act primary" ink:else bindtap="askUseOne">{{t.useOne}}</button>
+        <button class="act" ink:if="{{qrSelected && mode === 'SERVER'}}" bindtap="startReceiptQuantity">{{t.qrReceipt}}</button>
         <button class="act" bindtap="voiceCommand">{{t.voice}}</button>
         <button class="act" bindtap="showHistory">{{t.history}}</button>
         <button class="act" ink:if="{{mode === 'SERVER'}}" bindtap="startCount">{{t.countMode}}</button>
@@ -797,31 +1011,71 @@ export default {
       <text class="sub" ink:if="{{statusLine}}">{{statusLine}}</text>
     </view>
 
+    <view class="body" ink:elif="{{view === 'quantity'}}">
+      <text class="name">{{product.product_name}} · {{qtyAction === 'receipt' ? t.qrReceipt : t.qrUse}}</text>
+      <text class="meta">{{t.stock}} {{countExpected}} → {{qtyAfter}} {{product.unit}}</text>
+      <text class="qty">{{quantity}} {{product.unit}}</text>
+      <text class="label">{{t.qrSwipeQuantity}}</text>
+      <view class="actions">
+        <button class="act" bindtap="quantityMinus">−1</button>
+        <button class="act" bindtap="quantityPlus">+1</button>
+        <button class="act" bindtap="countVoice">{{t.voice}}</button>
+        <button class="act primary" bindtap="reviewQuantity">{{t.qrReview}}</button>
+      </view>
+    </view>
+
+    <view class="body" ink:elif="{{view === 'countPick'}}">
+      <text class="label">{{t.countPick}}</text>
+      <scroll-view class="list" scroll-y="true">
+        <button ink:for="{{products}}" class="row {{item.product_name === keySelection ? 'sel' : ''}}" data-id="{{item.product_id}}" bindtap="pickCountProduct">{{item.product_name}} · {{t.countBook}} {{item.stock_qty}} {{item.unit}}</button>
+      </scroll-view>
+      <view class="actions">
+        <button class="act" bindtap="goBack">{{t.back}}</button>
+      </view>
+    </view>
+
     <view class="body" ink:elif="{{view === 'count'}}">
       <text class="name">{{t.countMode}} · {{product.product_name}}</text>
+      <text class="meta">{{t.countBook}} {{countExpected}} {{product.unit}}</text>
       <view class="stock">
-        <text class="label">{{t.countTitle}}</text>
+        <text class="label">{{t.countCounted}}</text>
         <text class="qty">{{countQty}}</text>
-        <text class="unit">{{t.countDiff}} {{countDiff}}</text>
+        <text class="unit">{{countEntered ? t.countEntered : t.countNotEntered}}</text>
       </view>
-      <text class="meta">{{t.stock}} {{countExpected}} {{product.unit}}</text>
+      <text class="label" ink:if="{{lastHeard}}">{{t.heardLabel}}: {{lastHeard}}</text>
       <view class="actions">
-        <button class="act" bindtap="countMinus1">-1</button>
+        <button class="act primary" bindtap="checkCountDiff">{{t.countCheckDiff}}</button>
         <button class="act" bindtap="countPlus1">+1</button>
-        <button class="act" bindtap="countMinus10">-10</button>
+        <button class="act" bindtap="countMinus1">-1</button>
         <button class="act" bindtap="countPlus10">+10</button>
+        <button class="act" bindtap="countMinus10">-10</button>
         <button class="act" bindtap="countVoice">{{t.voice}}</button>
-        <button class="act primary" bindtap="askCountApply">{{t.countApply}}</button>
-        <button class="act" bindtap="cancelCount">{{t.back}}</button>
+        <button class="act" bindtap="cancelCount">{{t.cancel}}</button>
+      </view>
+    </view>
+
+    <view class="body" ink:elif="{{view === 'countDiff'}}">
+      <text class="name">{{t.countDiffTitle}} · {{product.product_name}}</text>
+      <text class="meta">{{t.countBook}} {{countExpected}} · {{t.countCounted}} {{countQty}} {{product.unit}}</text>
+      <view class="stock">
+        <text class="label">{{t.countDiff}}</text>
+        <text class="qty">{{countDiff}}</text>
+        <text class="unit">{{product.unit}}</text>
+      </view>
+      <view class="actions">
+        <button class="act" ink:if="{{countQty === countExpected}}" bindtap="finishCount">{{t.countFinish}}</button>
+        <button class="act" bindtap="editCount">{{t.countEdit}}</button>
+        <button class="act primary" ink:if="{{countQty !== countExpected}}" bindtap="askCountApply">{{t.countApplyBook}}</button>
+        <button class="act" ink:if="{{countQty !== countExpected}}" bindtap="cancelCount">{{t.cancel}}</button>
       </view>
     </view>
 
     <view class="body" ink:elif="{{view === 'countConfirm'}}">
-      <text class="name">{{t.countConfirmQ}}</text>
+      <text class="name">{{qtyAction === 'receipt' ? t.qrReceiptConfirm : t.countConfirmQ}}</text>
       <text class="meta">{{product.product_name}}: {{countExpected}} -> {{countQty}} ({{countDiff}}) {{product.unit}}</text>
       <view class="actions">
         <button class="act" bindtap="cancelCountApply">{{t.cancel}}</button>
-        <button class="act primary" bindtap="confirmCount">{{t.confirm}}</button>
+        <button class="act primary" bindtap="confirmCount">{{qtyAction === 'receipt' ? t.confirm : t.countApplyConfirm}}</button>
       </view>
     </view>
 
@@ -837,7 +1091,7 @@ export default {
     <view class="body" ink:elif="{{view === 'confirm'}}">
       <text class="name">{{t.confirmQ}}</text>
       <text class="meta">{{product.product_name}} x {{quantity}} {{product.unit}}</text>
-      <text class="meta">{{t.stock}} {{product.stock_qty}} {{product.unit}}</text>
+      <text class="meta">{{t.stock}} {{product.stock_qty}} → {{qtyAfter}} {{product.unit}}</text>
       <view class="actions">
         <button class="act" bindtap="cancelUse">{{t.cancel}}</button>
         <button class="act primary" bindtap="confirmUse">{{t.confirm}}</button>
@@ -941,6 +1195,11 @@ export default {
   border: 1px solid rgba(64, 255, 94, 0.24);
   border-radius: 4px;
   text-align: left;
+}
+.sel {
+  color: #40ff5e;
+  border: 2px solid #40ff5e;
+  background-color: rgba(64, 255, 94, 0.12);
 }
 .row:focus {
   color: #40ff5e;

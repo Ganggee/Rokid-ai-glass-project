@@ -2,3 +2,4 @@ product_id,model,manual_title,version,revision_date,language,source_kind,approva
 HICARDI-M350,M350,<공식 매뉴얼 제목 그대로>,<판/버전>,<YYYY-MM-DD>,ko,pdf,pending,hicardi-m350/<파일명>.pdf,<선택: sha256>
 CARESENS-AIR,CareSens Air,<공식 매뉴얼 제목 그대로>,<판/버전>,<YYYY-MM-DD>,ko,pdf,pending,caresens-air/<파일명>.pdf,
 DR-NOON,Dr.Noon,<공식 매뉴얼/교육자료 제목>,<판/버전>,<YYYY-MM-DD>,ko,pdf,pending,dr-noon/<파일명>.pdf,
+TOPCON-NW400,NW400,<Topcon TRC-NW400 사용자 매뉴얼 제목>,<판/버전>,<YYYY-MM-DD>,ko,pdf,pending,topcon-nw400/<파일명>.pdf,

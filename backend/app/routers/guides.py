@@ -82,6 +82,12 @@ def manual_page(document_id: str, page: int = ApiPath(ge=1, le=5000), conn=Depen
     return guide_tools.page_text(conn, document_id, page)
 
 
+@router.get("/manuals/{document_id}/outline")
+def manual_outline(document_id: str, conn=Depends(get_conn)):
+    """Sections and text pages of one registered document (HUD document view)."""
+    return guide_tools.outline(conn, document_id)
+
+
 @router.get("/compare")
 def compare(from_id: str = Query(..., max_length=64), to_id: str = Query(..., max_length=64), conn=Depends(get_conn)):
     """Section-level line differences between two versions of the same product's manual."""

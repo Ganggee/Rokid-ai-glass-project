@@ -208,6 +208,7 @@ class StockCountRequest(BaseModel):
     confirmed: bool = Field(description="true only after the HUD showed the difference and the wearer confirmed")
     client_timestamp: Optional[str] = Field(default=None, max_length=64)
     note: Optional[str] = Field(default=None, max_length=200)
+    receipt: bool = False
 
 
 @router.post("/stock-count", responses={400: {"model": ErrorResponse}, 404: {"model": ErrorResponse},
@@ -215,9 +216,12 @@ class StockCountRequest(BaseModel):
 def stock_count(body: StockCountRequest, request: Request, conn=Depends(get_conn)):
     """Count mode: counted -> difference -> confirm -> one 'adjust' transaction (source stock_count).
     Difference 0 writes nothing (status no_change). Idempotent per key."""
+    if body.receipt and body.counted_qty <= body.expected_stock:
+        raise ApiError(422, errors.VALIDATION_ERROR, "Receipt quantity must be greater than zero")
     r = inventory_ops.stock_count(conn, product_id=body.product_id, counted_qty=body.counted_qty,
                                   expected_stock=body.expected_stock, idempotency_key=body.idempotency_key,
-                                  confirmed=body.confirmed, note=body.note, client_timestamp=body.client_timestamp)
+                                  confirmed=body.confirmed, note=body.note, client_timestamp=body.client_timestamp,
+                                  source="aiui_qr_receipt" if body.receipt else "stock_count")
     if r["status"] == "adjusted" and not r["replayed"]:
         request.app.state.excel_notify()
     return r

@@ -4,6 +4,7 @@ executor below - never by a tool.
 """
 from __future__ import annotations
 
+import re
 import uuid
 from typing import Any
 
@@ -11,8 +12,10 @@ from ... import errors
 from ...services import inventory_ops as ops
 from ...services import inventory_service as inv
 from .. import confirmations
-from ..grounding import looks_like_question, mentioned_quantities, negated_use, says_use
+from ..grounding import looks_like_question, mentioned_quantities, negated_use, quantity_reply, says_use
 from .registry import Outcome, Registry, Tool, ToolContext
+
+_RECEIPT_WORDS = re.compile(r"입고|재고\s*추가|추가해|추가했|보충|들어왔")
 
 
 def _short(p: dict[str, Any]) -> dict[str, Any]:
@@ -21,7 +24,8 @@ def _short(p: dict[str, Any]) -> dict[str, Any]:
 
 
 def _name(p: dict[str, Any]) -> str:
-    return p["product_name"] + (" (DEMO)" if p.get("is_demo") else "")
+    name = p["product_name"]
+    return name + (" (DEMO)" if p.get("is_demo") and "DEMO" not in name.upper() else "")
 
 
 def _unit(p: dict[str, Any]) -> str:
@@ -48,6 +52,19 @@ def _lookup(ctx: ToolContext, product_id: str | None, query: str | None) -> tupl
 def _remember(ctx: ToolContext, p: dict[str, Any]) -> None:
     ctx.session.state["last_product"] = _short(p)
     ctx.session.state["domain"] = "inventory"
+
+
+def remember_quantity_question(ctx: ToolContext, question: str) -> None:
+    """Keep a single explicitly named product when Gemini asks for its missing use quantity."""
+    text = ctx.utterance
+    if (not says_use(text) or negated_use(text) or looks_like_question(text)
+            or mentioned_quantities(text) or not re.search(r"몇\s*(?:개|박스|장|매|팩)|수량", question)):
+        return
+    matches = [m["product"] for m in inv.match_products_by_text(ctx.conn, text, limit=3) if m["score"] >= 1.0]
+    if len(matches) == 1:
+        product = matches[0]
+        _remember(ctx, product)
+        ctx.session.state["pending_use_quantity"] = product["product_id"]
 
 
 def _options(products: list[dict]) -> list[dict[str, str]]:
@@ -135,6 +152,9 @@ def identify_photo(ctx: ToolContext, a: dict[str, Any]) -> Outcome:
 def prepare_use_stock(ctx: ToolContext, a: dict[str, Any]) -> Outcome:
     s = ctx.settings
     text = ctx.utterance
+    if _RECEIPT_WORDS.search(text):
+        question = "입고와 사용 차감 중 어느 작업인가요?"
+        return Outcome("clarify", message=question, clarification={"question": question, "options": []})
     # 1) the person said they did NOT use it, or only asked -> never a use request
     if negated_use(text):
         return Outcome("clarify", message="사용하지 않았다고 이해했습니다. 재고는 변경하지 않습니다.",
@@ -158,8 +178,23 @@ def prepare_use_stock(ctx: ToolContext, a: dict[str, Any]) -> Outcome:
     # 3) quantity: whole number the person actually said (NW400's 400 is not a quantity), within the business range
     q = a.get("quantity")
     said = mentioned_quantities(text)
+    if len(said) > 1:
+        parts = re.split(r"(?:중에서|중에|말고|대신|중\s+)\s*", text, maxsplit=1)
+        selected = set()
+        if len(parts) == 2 and mentioned_quantities(parts[0]):
+            if says_use(parts[1]):
+                selected = mentioned_quantities(parts[1])
+            elif re.search(r"말고|대신", text) and quantity_reply(parts[1]) is not None:
+                pending = confirmations.pending(ctx.conn, ctx.session.session_id)
+                if pending and pending["action"] == "inventory.use_stock" and pending["payload"]["product_id"] == p["product_id"]:
+                    selected = mentioned_quantities(parts[1])
+        said = selected if len(selected) == 1 and selected < said else set()
+        if said:
+            q = next(iter(said))
     if q is None or q not in said:
         _remember(ctx, p)
+        if says_use(text):
+            ctx.session.state["pending_use_quantity"] = p["product_id"]
         return Outcome("clarify", message=f"{_name(p)}을(를) 몇 {_unit(p)} 사용 처리할까요?", error_code="QUANTITY_REQUIRED",
                        clarification={"question": f"{_name(p)} 몇 {_unit(p)}?", "options": []})
     if q < 1 or q > s.agent_max_use_quantity:
@@ -193,6 +228,45 @@ def _exec_use(conn, settings, payload: dict[str, Any], key: str) -> dict[str, An
                        f"(서버 DB 기록 #{tx['id']})."}
 
 
+def prepare_receive_stock(ctx: ToolContext, a: dict[str, Any]) -> Outcome:
+    text = ctx.utterance
+    quantity = a["quantity"]
+    if (not _RECEIPT_WORDS.search(text) or says_use(text) or negated_use(text) or looks_like_question(text)
+            or re.search(r"(?:^|\s)(?:안|못)\s|않|지\s*마|하면|할까|예정|하려|가능|\?", text)
+            or mentioned_quantities(text) != {quantity}):
+        question = "입고할 제품과 수량을 한 번에 말씀해 주세요."
+        return Outcome("clarify", message=question, clarification={"question": question, "options": []})
+    product, _ = _lookup(ctx, a["product_id"], None)
+    named = {m["product"]["product_id"] for m in inv.match_products_by_text(ctx.conn, text, limit=3) if m["score"] >= 1}
+    if not product or (named or _grounded_products(ctx)) != {product["product_id"]}:
+        question = "어느 등록 제품에 입고할까요?"
+        return Outcome("clarify", message=question, clarification={"question": question, "options": []})
+    if not 1 <= quantity <= ctx.settings.agent_max_use_quantity:
+        return Outcome("error", error_code="QUANTITY_OUT_OF_RANGE",
+                       message=f"입고 수량은 1~{ctx.settings.agent_max_use_quantity} 사이의 정수여야 합니다.")
+    before = product["stock_qty"]
+    summary = f"{_name(product)} {quantity}{_unit(product)} 입고 (재고 {before} → {before + quantity})"
+    payload = {"product_id": product["product_id"], "quantity": quantity, "stock_at_prepare": before}
+    confirmation = confirmations.create(ctx.conn, ctx.session.session_id, "inventory.receive_stock", payload, summary,
+                                        ctx.settings.agent_confirmation_ttl_seconds)
+    _remember(ctx, product)
+    return Outcome("confirm", message=summary + ". 처리할까요?", confirmation={
+        "id": confirmation["id"], "action": "inventory_receive_stock", "summary": summary,
+        "expires_at": confirmation["expires_at"], **payload})
+
+
+@confirmations.executor("inventory.receive_stock")
+def _exec_receive(conn, settings, payload: dict[str, Any], key: str) -> dict[str, Any]:
+    before, quantity = payload["stock_at_prepare"], payload["quantity"]
+    r = ops.stock_count(conn, product_id=payload["product_id"], expected_stock=before, counted_qty=before + quantity,
+                        confirmed=True, idempotency_key=key, source="agent_receipt", note="agent receipt confirmation")
+    product, tx = r["product"], r["transaction"]
+    return {"kind": "inventory_receive", "product_id": product["product_id"], "quantity": quantity,
+            "stock_before": tx["stock_before"], "stock_after": tx["stock_after"], "transaction_id": tx["id"],
+            "replayed": r["replayed"], "message": f"{_name(product)} {quantity}{_unit(product)} 입고 완료. "
+                                                 f"현재 재고 {tx['stock_after']}{_unit(product)}."}
+
+
 def register(reg: Registry) -> None:
     pid = {"type": "string", "maxLength": 80, "description": "product_id from the catalog or a previous tool result"}
     reg.add(Tool("inventory.search_product", "Find registered inventory products by name, alias or code text. "
@@ -213,8 +287,16 @@ def register(reg: Registry) -> None:
     reg.add(Tool("inventory.identify_photo", "Ask the glasses to take a product photo to identify the product "
                  "('제품 촬영', '이거 무슨 제품이야?'). Result = candidates from the registered catalog only.",
                  {"type": "object", "properties": {}}, identify_photo, "inventory"))
+    reg.add(Tool("inventory.prepare_receive_stock", "PREPARE adding a stated number of units to one registered "
+                 "product ('NW400 3개 입고', '재고 3개 추가'). Ask for both product and count if missing. "
+                 "Never for future, negative or hypothetical statements. Wait for confirmation.",
+                 {"type": "object", "properties": {"product_id": pid, "quantity": {
+                     "type": "integer", "minimum": 1, "maximum": 1000}},
+                  "required": ["product_id", "quantity"]}, prepare_receive_stock, "inventory",
+                 mutates=True, needs_confirmation=True))
     reg.add(Tool("inventory.prepare_use_stock", "PREPARE a stock use (decrement) for the person to confirm. Does NOT change "
-                 "stock. Call only when the person says they used/consumed items AND said how many. Never for questions, "
+                 "stock. Call only when the person says they used/consumed items AND said how many. "
+                 "Korean counts such as '3개', '세 개', and '삼 개' all mean quantity 3. Never for questions, "
                  "negations ('안 썼어') or model numbers (NW400 is a model name, not 400 items). For a correction "
                  "('아니 하나만') call again with the corrected quantity.",
                  {"type": "object", "properties": {"product_id": pid,

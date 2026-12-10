@@ -15,6 +15,7 @@ from typing import Any
 
 from ...errors import ApiError
 from ...services import worklog_llm, worklog_service
+from ...services.diary_parser import parse_date
 from .. import confirmations
 from ..grounding import compact, redact
 from ..llm.base import LLMError
@@ -79,7 +80,7 @@ def _restructure(ctx: ToolContext, wid: str, pending_done: list[str] | None = No
         preview = worklog_parser.derive(preview)
     ctx.session.state["worklog_preview_unclear"] = preview["actions_unclear"]
     missing = [f for f in preview.get("uncertain_fields", []) if f in ("장소", "담당자", "제품")]
-    summary = preview["summary"]
+    summary = f"{preview['work_date']} · {preview['summary']}"
     conf = confirmations.create(ctx.conn, ctx.session.session_id, "worklog.confirm",
                                 {"worklog_id": wid, "structured": preview}, summary[:300],
                                 ctx.settings.agent_confirmation_ttl_seconds)
@@ -139,8 +140,12 @@ def update_draft(ctx: ToolContext, a: dict[str, Any]) -> Outcome:
                 fields[k_db] = v
             else:
                 rejected.append(k_in)
-    if a.get("work_date"):
-        fields["work_date"] = a["work_date"]
+    if a.get("work_date") or re.search(r"날짜|작업일|업무일", ctx.utterance):
+        spoken_date = parse_date(ctx.utterance, ctx.now.date())
+        if spoken_date["status"] in ("ok", "out_of_range") and spoken_date["date"]:
+            fields["work_date"] = spoken_date["date"]
+        else:
+            rejected.append("날짜")
     done = []
     if a.get("mark_done"):
         unclear = ctx.session.state.get("worklog_preview_unclear") or []
@@ -157,6 +162,21 @@ def update_draft(ctx: ToolContext, a: dict[str, Any]) -> Outcome:
     if rejected:
         out.message = f"말씀에 없는 값({', '.join(rejected)})은 반영하지 않았습니다. " + out.message
     return out
+
+
+def get_history(ctx: ToolContext, a: dict[str, Any]) -> Outcome:
+    spoken_date = parse_date(ctx.utterance, ctx.now.date())
+    if spoken_date["status"] in ("ask", "future"):
+        question = spoken_date["question"] or "어느 날짜의 저장된 업무일지를 볼까요?"
+        return Outcome("clarify", message=question, clarification={"question": question, "options": []})
+    day = spoken_date["date"] or ctx.now.date().isoformat()
+    records = worklog_service.list_logs(ctx.conn, date_from=day, date_to=day,
+                                        author_id=ctx.settings.worklog_author_id, limit=3)
+    if not records:
+        return Outcome("data", message=f"{day}에 저장된 업무일지가 없습니다.", data={"logs": []})
+    logs = [{k: record[k] for k in ("id", "work_date", "summary", "record_status")} for record in records]
+    return Outcome("data", message=f"{day} 업무일지: " + " / ".join(log["summary"] or "요약 없음" for log in logs),
+                   data={"logs": logs})
 
 
 def attach_photo(ctx: ToolContext, a: dict[str, Any]) -> Outcome:
@@ -178,6 +198,9 @@ def _exec_confirm(conn, settings, payload: dict[str, Any], key: str) -> dict[str
 
 
 def register(reg: Registry) -> None:
+    reg.add(Tool("worklog.get_history", "Read confirmed work logs for the requested day ('어제 쓴 업무일지 보여줘'). "
+                 "Read only; the server resolves the date from the person's words.",
+                 {"type": "object", "properties": {}}, get_history, "worklog"))
     reg.add(Tool("worklog.create_draft", "Start a field work log from what the person just described (their own words "
                  "are the transcript). The server structures it (observations / done / planned / unclear) and asks the "
                  "person to confirm saving. Use for '오늘 점검한 내용 기록할게 ...', '업무일지 작성'.",

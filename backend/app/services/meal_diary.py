@@ -30,6 +30,7 @@ def compute_item(conn: sqlite3.Connection, item: dict[str, Any]) -> dict[str, An
     """Resolve one spoken/typed food into a snapshot row (server-side, client numbers are never trusted)."""
     name = (item.get("food_name") or item.get("name") or "").strip()
     ref = None
+    generic_match = False
     candidates: list[dict] = []
     if item.get("nutrition_ref_id"):
         ref = nutrition_lookup.get_reference(conn, item["nutrition_ref_id"])
@@ -38,6 +39,7 @@ def compute_item(conn: sqlite3.Connection, item: dict[str, Any]) -> dict[str, An
     elif name:
         m = nutrition_lookup.match(conn, name)
         ref, candidates = m["exact"], m["candidates"]
+        generic_match = m["generic_match"]
     qty = item.get("quantity")
     unit = item.get("unit")
     grams = item.get("grams")
@@ -89,6 +91,7 @@ def compute_item(conn: sqlite3.Connection, item: dict[str, Any]) -> dict[str, An
         "null_reason": reason if vals["kcal"] is None else None,
         # nutrient values come from reference tables -> always an estimate, even when grams were stated (review D-1)
         "is_estimate": True,
+        "generic_match": generic_match,
         "candidates": [{"id": c["id"], "food_name": c["food_name"], "verification": c["verification"],
                         "is_demo": c["is_demo"]} for c in candidates[:3]],
     }
@@ -254,6 +257,15 @@ def _sum(vals):
     return round(sum(v), 1) if v else None
 
 
+def nutrition_line(item: dict[str, Any]) -> str:
+    kcal = item.get("kcal")
+    parts = ["열량 미정" if kcal is None else f"약 {round(kcal)}kcal"]
+    for field, label in (("carbs_g", "탄수화물"), ("protein_g", "단백질"), ("fat_g", "지방")):
+        if item.get(field) is not None:
+            parts.append(f"{label} {item[field]:g}g")
+    return " · ".join(parts) + (" (추정)" if kcal is not None or len(parts) > 1 else "")
+
+
 def summary(conn, log_date: str, meal_type: str | None = None) -> dict[str, Any]:
     logs = list_logs(conn, log_date, meal_type)
     items = [i for lg in logs for i in lg["items"]]
@@ -293,7 +305,7 @@ def summary(conn, log_date: str, meal_type: str | None = None) -> dict[str, Any]
             return ""
 
         lines = [f"{lg['meal_label']}: " + ", ".join(
-            f"{i['food_name']} {amount(i)}{('약 %dkcal(추정)' % round(i['kcal'])) if i['kcal'] is not None else '열량 미상'}"
+            f"{i['food_name']} {amount(i)}{nutrition_line(i)}"
             f"{' [DEMO]' if i.get('ref_is_demo') else ''}"
             for i in lg["items"]) for lg in logs]
     return {"date": log_date, "meal_type": meal_type, "logs": logs, "totals": totals, "totals_complete": complete,

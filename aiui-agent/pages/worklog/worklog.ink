@@ -10,6 +10,8 @@ import { describeError, isServerConfigured } from '../../lib/api-client.js';
 import { CONFIG } from '../../lib/config.js';
 import { capturePhoto, recognizeOnce, speakText, speechAvailable } from '../../lib/device.js';
 import { strings } from '../../lib/i18n.js';
+import { handleMenuKey, showView } from '../../lib/glass-keys.js';
+import { queryText, transcriptIssue } from '../../lib/voice-router.js';
 import { newIdempotencyKey } from '../../lib/ids.js';
 import {
   clearJournal, listLine, loadJournal, moveItem, newJournal, PHOTO_CAT, photoLineOf, reviewSteps, saveJournal, worklogClient,
@@ -52,9 +54,13 @@ export default {
     uploadFailed: false,
     stepTitle: '',
     productLabel: '',
+    keySelection: '',
+    fromVoice: false,
   },
 
-  onLoad() {
+  onLoad(query) {
+    // home voice route: mode=new (+ text = the spoken content) or mode=list
+    this.entry = query && query.mode ? { mode: query.mode, text: query.text ? queryText(query.text).slice(0, 2000) : '' } : null;
     this.busy = false;
     this.journal = null;
     this.structured = null;
@@ -65,7 +71,7 @@ export default {
   },
 
   async onShow() {
-    if (!isServerConfigured()) { this.setData({ view: 'noserver' }); return; }
+    if (!isServerConfigured()) { this.go('noserver'); return; }
     const cap = await worklogClient.capabilities();
     if (cap.ok) {
       this.setData({ aiAvailable: Boolean(cap.data.llm && cap.data.llm.available), maxPhotos: cap.data.max_photos || 3,
@@ -73,22 +79,66 @@ export default {
     }
     if (this.journal) return;
     const j = loadJournal();
-    if (j) return this.recover(j);
+    if (j) { this.entry = null; return this.recover(j); }  // an unfinished draft first: never silently replaced
+    if (this.entry) {
+      const entry = this.entry;
+      this.entry = null;
+      if (entry.mode === 'list') return this.openList();
+      if (entry.mode === 'new') {
+        await this.newLog();
+        if (entry.text) return this.showHeard(entry.text, true);
+      }
+    }
   },
 
+  // ---------------------------------------------------------------- touchpad (documented key-up codes)
+  keyOptions() {
+    const { t, view, transcript, aiAvailable, photoCount, photoAiAvailable, uploadFailed, step, stepIndex, itemFromPhoto,
+      listItems } = this.data;
+    const rows = (items, method) => (items || []).map((x) => [x.line || x.text, method, { id: x.id }]);
+    switch (view) {
+      case 'home': return [[t.wlNew, 'newLog'], [t.wlList, 'openList']];
+      case 'compose': return [[t.wlVoice, 'voice'], ...(transcript ? [[t.wlTidy, 'tidy']] : []),
+        ...(transcript && aiAvailable ? [[t.wlTidyAi, 'tidyAi']] : []), [t.wlPhoto, 'takePhoto'],
+        ...(transcript && photoCount > 0 && photoAiAvailable ? [[t.wlTidyPhotoAi, 'tidyPhotoAi']] : []),
+        ...(uploadFailed ? [[t.wlRetryUpload, 'uploadLast']] : []), [t.wlText, 'openText'], [t.wlDiscard, 'discard']];
+      case 'heard': return [[t.wlUse, 'useHeard'], [t.wlSayAgain, 'voice'], [t.wlEditText, 'editHeard'], [t.wlDiscard, 'discard']];
+      case 'text': return [[t.wlUse, 'useText'], [t.cancel, 'goCompose']];
+      case 'review': return [[t.wlNext, 'nextStep'], ...rows(step && step.items, 'openItem'),
+        ...(stepIndex > 0 ? [[t.wlPrev, 'prevStep']] : []), [t.back, 'goCompose']];
+      case 'item': return [[t.wlToObs, 'moveTo', { to: 'observations' }],
+        ...(itemFromPhoto ? [] : [[t.wlToDone, 'moveTo', { to: 'actions_completed' }], [t.wlToTodo, 'moveTo', { to: 'follow_up_actions' }],
+          [t.wlToUnclear, 'moveTo', { to: 'actions_unclear' }]]), [t.wlDelete, 'moveTo', { to: 'delete' }]];
+      case 'saveq': return [[t.wlSave, 'save'], [t.wlKeepEditing, 'keepEditing'], [t.wlDiscard, 'discard']];
+      case 'saved': return [[t.wlList, 'openList'], [t.wlNew, 'newLog'], [t.wlRead, 'readSummary']];
+      case 'pending': return [[t.wlCheck, 'checkPending'], [t.wlDiscard, 'discard']];
+      case 'list': return [...rows(listItems, 'openDetail'), [t.wlToday, 'filterToday'], [t.wlWeek, 'filterWeek'],
+        [t.wlAll, 'filterAll'], [this.data.productLabel, 'cycleProduct'], [t.back, 'goHome']];
+      case 'detail': return [[t.back, 'backToList'], [t.wlRead, 'readSummary']];
+      default: return [];
+    }
+  },
+
+  go(view, patch) { showView(this, view, patch, () => this.keyOptions()); },
+
   onKeyUp(event) {
-    if (!event || event.code !== 'Backspace' || this.data.view === 'home') return;
+    if (!event) return;
+    if (event.code !== 'Backspace') {
+      if (this.busy || this.listening) { if (['ArrowUp', 'ArrowDown', 'Enter'].includes(event.code) && event.preventDefault) event.preventDefault(); return; }
+      return handleMenuKey(this, event, this.keyOptions());
+    }
+    if (this.data.view === 'home') return;  // host default: leave the page
     if (event.preventDefault) event.preventDefault();
     const v = this.data.view;
-    if (v === 'item') this.setData({ view: 'review' });
-    else if (v === 'heard' || v === 'text' || v === 'review' || v === 'saveq') this.setData({ view: 'compose' });
-    else if (v === 'detail') this.setData({ view: 'list' });
+    if (v === 'item') this.go('review');
+    else if (v === 'heard' || v === 'text' || v === 'review' || v === 'saveq') this.go('compose');
+    else if (v === 'detail') this.go('list');
     else if (v !== 'busy' && v !== 'pending') this.goHome();
   },
 
   goHome() {
     if (this.busy) return;
-    this.setData({ view: 'home', message: '' });
+    this.go('home', { message: '' });
   },
 
   // ---------------------------------------------------------------- journal / recovery
@@ -101,7 +151,7 @@ export default {
     const { t } = this.data;
     this.journal = j;
     if (!j.draftId) {  // never reached the server: offer to send it again
-      this.setData({ view: 'pending', pendingText: t.wlNotSaved, transcript: j.transcript || '' });
+      this.go('pending', { pendingText: t.wlNotSaved, transcript: j.transcript || '' });
       return;
     }
     const r = await worklogClient.get(j.draftId);
@@ -110,14 +160,14 @@ export default {
       this.applyDraft(r.data);
       if (j.confirmKey && j.structured) {  // confirm was sent but the answer was lost
         this.structured = j.structured;
-        this.setData({ view: 'pending', pendingText: t.wlUnsure });
+        this.go('pending', { pendingText: t.wlUnsure });
         return;
       }
-      this.setData({ view: 'compose', message: t.wlRecovered });
+      this.go('compose', { message: t.wlRecovered });
       return;
     }
     if (r.status === 404) { clearJournal(); this.journal = null; return; }
-    this.setData({ view: 'pending', pendingText: t.wlNotSaved, message: describeError(r, t) });
+    this.go('pending', { pendingText: t.wlNotSaved, message: describeError(r, t) });
   },
 
   applyDraft(d) {
@@ -135,7 +185,7 @@ export default {
     this.structured = null;
     this.journal = null;
     this.persist(newJournal());  // client_draft_id first: a retry after a lost response reuses the same draft
-    this.setData({ view: 'compose', photoCount: 0, transcript: '', photoLine: t.wlPhotos + ' 0/' + this.data.maxPhotos,
+    this.go('compose', { photoCount: 0, transcript: '', photoLine: t.wlPhotos + ' 0/' + this.data.maxPhotos,
       sttLine: '', saveLine: t.wlDraft, message: '' });
     return this.ensureDraft();
   },
@@ -206,20 +256,30 @@ export default {
     }
     this.setData({ busyText: '' });
     if (!text) { this.setData({ message: t.noSpeech + ' · ' + t.wlText }); return; }
+    return this.showHeard(text, false);
+  },
+
+  // recognised text is shown first; nothing is sent until "use". Chinese-only text is never used.
+  showHeard(text, fromHome) {
+    const { t } = this.data;
+    if (transcriptIssue(text) === 'non_korean') {
+      this.go('compose', { message: t.heardLabel + ': ' + text + ' · ' + t.sttNonKorean });
+      return;
+    }
     this.method = 'device_stt';
     this.rawStt = text;
-    this.setData({ view: 'heard', heardText: text });
+    this.go('heard', { heardText: text, fromVoice: Boolean(fromHome), message: fromHome ? t.wlFromVoice : t.wlDraftOnly });
   },
 
   useHeard() { return this.saveTranscript(this.rawStt, null, 'device_stt'); },
 
   editHeard() {
-    this.setData({ view: 'text', draftText: this.data.heardText });
+    this.go('text', { draftText: this.data.heardText });
   },
 
   openText() {
     this.rawStt = null;
-    this.setData({ view: 'text', draftText: this.data.transcript || '' });
+    this.go('text', { draftText: this.data.transcript || '' });
   },
 
   onTextInput(event) {
@@ -244,11 +304,11 @@ export default {
     this.busy = false;
     const text = edited || raw;
     if (!r || !r.ok) {
-      this.setData({ view: 'compose', transcript: text, sttLine: t.wlSttDone + ': ' + text.slice(0, 40),
+      this.go('compose', { transcript: text, sttLine: t.wlSttDone + ': ' + text.slice(0, 40),
         message: t.wlNotSaved + (r ? ' · ' + describeError(r, t) : '') });
       return;
     }
-    this.setData({ view: 'compose', transcript: text, sttLine: t.wlSttDone + ': ' + text.slice(0, 40), message: '' });
+    this.go('compose', { transcript: text, sttLine: t.wlSttDone + ': ' + text.slice(0, 40), message: '' });
   },
 
   // ---------------------------------------------------------------- draft preview + review (nothing saved yet)
@@ -261,10 +321,10 @@ export default {
     if (this.busy) return;
     if (!this.data.transcript) { this.setData({ message: t.wlNoText }); return; }
     this.busy = true;
-    this.setData({ view: 'busy', busyText: t.loading });
+    this.go('busy', { busyText: t.loading });
     const r = await worklogClient.structure(this.journal.draftId, mode, analyzePhotos);
     this.busy = false;
-    if (!r.ok) { this.setData({ view: 'compose', busyText: '', message: describeError(r, t) }); return; }
+    if (!r.ok) { this.go('compose', { busyText: '', message: describeError(r, t) }); return; }
     this.structured = r.data.preview;
     const pa = this.structured.photo_analysis || {};
     const aiNote = (mode === 'llm' && this.structured.structure_source === 'rules') ? t.wlAiOff
@@ -275,13 +335,13 @@ export default {
   showStep(i, message) {
     const steps = reviewSteps(this.structured, this.data.t);
     const idx = Math.max(0, Math.min(i, steps.length - 1));
-    this.setData({ view: 'review', busyText: '', stepIndex: idx, stepCount: steps.length, step: steps[idx],
+    this.go('review', { busyText: '', stepIndex: idx, stepCount: steps.length, step: steps[idx],
       stepTitle: steps[idx].title + ' (' + (idx + 1) + '/' + steps.length + ')',
       message: message === undefined ? '' : message });
   },
 
   nextStep() {
-    if (this.data.stepIndex + 1 >= this.data.stepCount) { this.setData({ view: 'saveq', message: '' }); return; }
+    if (this.data.stepIndex + 1 >= this.data.stepCount) { this.go('saveq', { message: '' }); return; }
     this.showStep(this.data.stepIndex + 1);
   },
 
@@ -293,7 +353,7 @@ export default {
     const it = (this.data.step.items || []).find((x) => x.id === id);
     if (!it) return;
     this.item = it;
-    this.setData({ view: 'item', itemText: it.text, itemFromPhoto: it.cat === PHOTO_CAT });
+    this.go('item', { itemText: it.text, itemFromPhoto: it.cat === PHOTO_CAT });
   },
 
   moveTo(event) {
@@ -319,17 +379,17 @@ export default {
     const key = this.journal.confirmKey || newIdempotencyKey('wlc');
     this.persist({ confirmKey: key, structured: this.structured });  // before sending: a lost answer can be checked
     this.busy = true;
-    this.setData({ view: 'busy', busyText: t.saving });
+    this.go('busy', { busyText: t.saving });
     const r = await worklogClient.confirm(this.journal.draftId, key, this.structured);
     this.busy = false;
     if (r.ok) return this.showSaved(r.data);
     const kind = r.error && r.error.kind;
     if (kind === 'NETWORK' || kind === 'TIMEOUT' || kind === 'BAD_RESPONSE' || r.status >= 500) {
-      this.setData({ view: 'pending', busyText: '', pendingText: t.wlUnsure, message: describeError(r, t) });
+      this.go('pending', { busyText: '', pendingText: t.wlUnsure, message: describeError(r, t) });
       return;
     }
     this.persist({ confirmKey: null });
-    this.setData({ view: 'saveq', busyText: '', message: describeError(r, t) });
+    this.go('saveq', { busyText: '', message: describeError(r, t) });
   },
 
   async checkPending() {
@@ -351,7 +411,7 @@ export default {
       this.structured = this.journal.structured;
       return this.save();  // same key: the server stores it at most once
     }
-    if (r.ok) { this.applyDraft(r.data); this.setData({ view: 'compose' }); return; }
+    if (r.ok) { this.applyDraft(r.data); this.go('compose'); return; }
     this.setData({ message: describeError(r, t) });
   },
 
@@ -360,7 +420,7 @@ export default {
     clearJournal();
     this.journal = null;
     this.savedSummary = (d.structured && d.structured.summary) || d.summary || '';
-    this.setData({ view: 'saved', busyText: '', saveLine: t.wlSaved,
+    this.go('saved', { busyText: '', saveLine: t.wlSaved,
       savedLines: [
         { id: '0', line: t.wlSaved + ' · ID ' + shortId(d.id) + ' · v' + d.version },
         { id: '1', line: localTime(d.confirmed_at) + ' · ' + t.wlPhotos + ' ' + d.photo_count },
@@ -380,7 +440,7 @@ export default {
     this.journal = null;
     this.structured = null;
     if (j && j.draftId) await worklogClient.discard(j.draftId);  // draft only: never a confirmed record
-    this.setData({ view: 'home', message: this.data.t.cancelled, photoCount: 0, transcript: '', sttLine: '', photoLine: '' });
+    this.go('home', { message: this.data.t.cancelled, photoCount: 0, transcript: '', sttLine: '', photoLine: '' });
   },
 
   // ---------------------------------------------------------------- past logs
@@ -402,11 +462,11 @@ export default {
     const params = { limit: '20', product };
     if (filter === 'today') params.date_from = iso(today);
     if (filter === 'week') params.date_from = iso(new Date(today.getTime() - 6 * 86400000));
-    this.setData({ view: 'busy', busyText: t.loading });
+    this.go('busy', { busyText: t.loading });
     const r = await worklogClient.list(params);
-    if (!r.ok) { this.setData({ view: 'home', busyText: '', message: describeError(r, t) }); return; }
+    if (!r.ok) { this.go('home', { busyText: '', message: describeError(r, t) }); return; }
     const listItems = r.data.items.map((x) => ({ id: x.id, line: listLine(x) }));
-    this.setData({ view: 'list', busyText: '', listFilter: filter, productFilter: product, listItems,
+    this.go('list', { busyText: '', listFilter: filter, productFilter: product, listItems,
       productLabel: t.wlProduct + ': ' + (product || t.wlAll),
       message: listItems.length ? '' : t.wlEmpty });
   },
@@ -424,12 +484,12 @@ export default {
     [['observations', t.wlObs], ['actions_completed', t.wlDone], ['follow_up_actions', t.wlTodo], ['actions_unclear', t.wlUnclear]]
       .forEach(([k, label]) => { if ((s[k] || []).length) lines.push(label + ': ' + s[k].join('; ')); });
     lines.push(t.wlPhotos + ' ' + r.data.photo_count + ' · v' + r.data.version);
-    this.setData({ view: 'detail', detailLines: lines.map((line, i) => ({ id: String(i), line })) });
+    this.go('detail', { detailLines: lines.map((line, i) => ({ id: String(i), line })) });
   },
 
-  backToList() { this.setData({ view: 'list' }); },
+  backToList() { this.go('list'); },
 
-  goCompose() { this.setData({ view: 'compose', message: '' }); },
+  goCompose() { this.go('compose', { message: '' }); },
 };
 </script>
 
@@ -439,6 +499,7 @@ export default {
       <text class="title">{{t.worklog}}</text>
       <text class="mode">{{saveLine}}</text>
     </view>
+    <text class="label" ink:if="{{keySelection}}">› {{keySelection}}</text>
 
     <view class="body" ink:if="{{view === 'home'}}">
       <view class="actions">
@@ -484,7 +545,7 @@ export default {
       <text class="label">{{stepTitle}}</text>
       <scroll-view class="list" scroll-y="true">
         <text ink:for="{{step.lines}}" class="line">{{item}}</text>
-        <button tabindex="{{100 + index}}" ink:for="{{step.items}}" class="row" data-id="{{item.id}}" bindtap="openItem">{{item.text}}</button>
+        <button tabindex="{{100 + index}}" ink:for="{{step.items}}" class="row {{item.text === keySelection ? 'sel' : ''}}" data-id="{{item.id}}" bindtap="openItem">{{item.text}}</button>
       </scroll-view>
       <view class="actions">
         <button tabindex="17" class="act primary" bindtap="nextStep">{{t.wlNext}}</button>
@@ -534,7 +595,7 @@ export default {
 
     <view class="body" ink:elif="{{view === 'list'}}">
       <scroll-view class="list" scroll-y="true">
-        <button tabindex="{{100 + index}}" ink:for="{{listItems}}" class="row" data-id="{{item.id}}" bindtap="openDetail">{{item.line}}</button>
+        <button tabindex="{{100 + index}}" ink:for="{{listItems}}" class="row {{item.line === keySelection ? 'sel' : ''}}" data-id="{{item.id}}" bindtap="openDetail">{{item.line}}</button>
       </scroll-view>
       <view class="actions">
         <button tabindex="33" class="act" bindtap="filterToday">{{t.wlToday}}</button>
@@ -623,6 +684,11 @@ export default {
   border: 1px solid rgba(64, 255, 94, 0.24);
   border-radius: 4px;
   text-align: left;
+}
+.sel {
+  color: #40ff5e;
+  border: 2px solid #40ff5e;
+  background-color: rgba(64, 255, 94, 0.12);
 }
 .row:focus {
   color: #40ff5e;

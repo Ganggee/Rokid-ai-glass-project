@@ -64,3 +64,16 @@ def compare(conn: sqlite3.Connection, from_id: str, to_id: str) -> dict[str, Any
                         "removed": [x[2:] for x in removed][:20], "added": [x[2:] for x in added][:20]})
     return {"from": dict(a), "to": dict(b), "changes": changes, "changed_sections": len(changes),
             "note": "Line differences of the indexed text. Review before approving a new version."}
+
+
+def outline(conn: sqlite3.Connection, document_id: str) -> dict[str, Any]:
+    """Document title/version and its sections with the page each starts on (pages that have indexed text only),
+    for opening a registered document on the HUD."""
+    d = _doc(conn, document_id)
+    rows = conn.execute("SELECT section, MIN(page_start) page, MIN(chunk_index) ci FROM manual_chunks WHERE document_id = ? "
+                        "AND quarantined = 0 GROUP BY section ORDER BY ci", (document_id,)).fetchall()
+    pages = [r[0] for r in conn.execute("SELECT DISTINCT page_start FROM manual_chunks WHERE document_id = ? AND "
+                                        "quarantined = 0 ORDER BY page_start", (document_id,)).fetchall()]
+    return {"manual": {k: d[k] for k in ("id", "product_id", "manual_title", "manual_version", "revision_date",
+                                           "approval_status", "is_demo", "active")},
+            "sections": [{"section": r["section"] or "", "page": r["page"]} for r in rows], "text_pages": pages}

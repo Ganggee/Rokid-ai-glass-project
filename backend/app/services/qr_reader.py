@@ -27,6 +27,12 @@ def _variants(img: np.ndarray):
             yield cv2.resize(img, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
     yield cv2.cvtColor(cv2.equalizeHist(gray), cv2.COLOR_GRAY2BGR)
+    # The HUD asks the wearer to centre the code. A crop reduces nearby labels and background.
+    crop = img[h // 5 : h - h // 5, w // 5 : w - w // 5]
+    if max(crop.shape[:2]) > 1200:
+        factor = 1200 / max(crop.shape[:2])
+        crop = cv2.resize(crop, None, fx=factor, fy=factor, interpolation=cv2.INTER_AREA)
+    yield crop
 
 
 def decode_codes(image_bytes: bytes) -> list[dict[str, Any]]:
@@ -45,6 +51,13 @@ def decode_codes(image_bytes: bytes) -> list[dict[str, Any]]:
                         found.setdefault(("qr", v), {"format": "qr_code", "code_type": "qr", "raw_value": v})
         except cv2.error:
             pass
+        if not found:
+            try:
+                value, _, _ = qr.detectAndDecode(variant)
+                if value:
+                    found[("qr", value)] = {"format": "qr_code", "code_type": "qr", "raw_value": value}
+            except cv2.error:
+                pass
         if barcode is not None:
             try:
                 result = barcode.detectAndDecodeWithType(variant)

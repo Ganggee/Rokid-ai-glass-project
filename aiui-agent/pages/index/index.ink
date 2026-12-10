@@ -10,6 +10,7 @@ import wx from 'wx';
 import { CONFIG } from '../../lib/config.js';
 import { recognizeOnce } from '../../lib/device.js';
 import { stepSelection, acceptEnter } from '../../lib/glass-keys.js';
+import { routeHomeSpeech } from '../../lib/voice-router.js';
 
 const destinations = [
   ['inventory', '/pages/inventory/inventory', /^(재고( ?관리)?|inventory)$/i],
@@ -113,10 +114,15 @@ export default {
       });
       if (this.stopVoice !== cancel) return;
       this.stopVoice = null;
-      const command = text.replace(/[.!?。]+$/, '').replace(/\s*(열어 줘|열어줘|열기)$/, '').trim();
-      const target = destinations.find(([, , pattern]) => pattern.test(command));
-      this.setData({ voiceStatus: target ? '' : (text ? t.unrecognized : t.noSpeech) });
-      if (target) this.go(target[1]);
+      if (!text) { this.setData({ voiceStatus: t.noSpeech }); return; }
+      // the whole sentence is kept and handed to the page that does the work (lib/voice-router.js)
+      const route = routeHomeSpeech(text, destinations);
+      if (route.kind === 'issue') {
+        this.setData({ voiceStatus: t.heardLabel + ': ' + text + ' · ' + t.sttNonKorean });
+        return;
+      }
+      this.setData({ voiceStatus: t.heardLabel + ': ' + text + ' · ' + (route.kind === 'agent' ? t.routeAgent : t.routeOpening) });
+      this.go(route.url, true);
     } catch (error) {
       if (cancel && this.stopVoice !== cancel) return;
       this.stopVoice = null;
@@ -138,11 +144,11 @@ export default {
     if (this.data.selected >= this.menuOptions().length) this.setData({ selected: 0, menuLabel: t.inventory });
   },
 
-  go(url) {
+  go(url, keepStatus) {
     if (this.navigating) return;
     this.navigating = true;
     this.cancelVoice();
-    this.setData({ navError: '', voiceStatus: '' });
+    this.setData(keepStatus === true ? { navError: '' } : { navError: '', voiceStatus: '' });
     wx.navigateTo({
       url,
       fail: (res) => {

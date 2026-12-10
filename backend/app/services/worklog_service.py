@@ -358,8 +358,12 @@ def delete(conn, settings, wid: str, *, confirmed: bool, hard: bool, reason: str
 
 # ------------------------------------------------------------------ queries
 def list_logs(conn, *, date_from: str | None = None, date_to: str | None = None, product: str | None = None,
-              work_type: str | None = None, q: str | None = None, status: str = "confirmed", limit: int = 50) -> list[dict]:
+              work_type: str | None = None, q: str | None = None, status: str = "confirmed", limit: int = 50,
+              author_id: str | None = None) -> list[dict]:
     where, vals = ["status = ?"], [status]
+    if author_id is not None:
+        where.append("author_id = ?")
+        vals.append(author_id)
     if date_from:
         where.append("work_date >= ?")
         vals.append(date_from)

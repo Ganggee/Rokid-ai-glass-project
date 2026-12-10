@@ -243,12 +243,83 @@ await check('RV101 logic: diagnostic records key-down, key-up and tap separately
   assert(/DOWN GlobalHook.*UP Enter.*tap/.test(p.data().inputLog), p.data().inputLog);
 });
 
+await check('Agent QR upload retries incompatible multipart with the same request ID', async () => {
+  const ws = prepareWorkspace('https://example.invalid', TOKEN);
+  try {
+    const attempts = [];
+    const action = { type: 'capture_image', purpose: 'inventory_qr', action_id: 'qr-photo-1', camera_mode: 'wide' };
+    const rt = makeRuntime({ photo: { data: new Uint8Array([1, 2, 3]).buffer, mimeType: 'image/jpeg' },
+      fetch: async (url, init) => {
+        if (String(url).endsWith('/chat')) return Response.json({ status: 'action_required', action });
+        assert(String(url).endsWith('/media'));
+        if (init.body instanceof FormData) {
+          attempts.push(init.body.get('request_id'));
+          throw new TypeError('Multipart transport unavailable');
+        }
+        const body = JSON.parse(init.body);
+        attempts.push(body.request_id);
+        assert(body.action_id === action.action_id && body.image_base64 === 'AQID');
+        return Response.json({ status: 'success', message: 'QR 확인: NW400' });
+      } });
+    const p = await openPage(ws, 'pages/agent/agent.ink', rt);
+    await p.call('sendText', 'QR코드 찍어줘');
+    await p.call('capture');
+    assert(attempts.length === 2 && attempts[0] === attempts[1], 'fallback preserves idempotency key');
+    assert(p.data().view === 'done' && p.data().message.includes('NW400'));
+  } finally {
+    assert(path.dirname(ws) === os.tmpdir() && path.basename(ws).startsWith('aiui-ws-'));
+    fs.rmSync(ws, { recursive: true, force: true });
+  }
+});
+
 await check('RV101 logic: on-device QR decoding resolves the CareSens code without a write', async () => {
   const photo = { data: new ArrayBuffer(1), mimeType: 'image/png' };
   const p = await openPage(AGENT, INV, makeRuntime({ photo, barcodes: [SENSOR] }), { focus: 'qr' });
   await p.call('onKeyUp', key('Enter'));
   assert(p.data().view === 'detail' && p.data().product.product_id === SENSOR, 'resolve-code matched CareSens');
   assert(p.data().product.stock_qty === 20, 'scan only reads stock');
+  await p.call('startUseQuantity');
+  await p.call('onKeyUp', key('ArrowUp'));
+  await p.call('onKeyUp', key('ArrowUp'));
+  assert(p.data().view === 'quantity' && p.data().quantity === 3 && p.data().qtyAfter === 17);
+  await p.call('handleCountText', '세 개');
+  assert(p.data().quantity === 3 && p.data().product.stock_qty === 20);
+  await p.call('reviewQuantity');
+  assert(p.data().view === 'confirm' && p.data().product.stock_qty === 20);
+  await p.call('confirmUse');
+  assert(p.data().product.stock_qty === 17, 'only confirmation changes stock');
+});
+
+await check('Agent listens for follow-up after answer playback and pauses at confirmation', async () => {
+  const ws = prepareWorkspace('https://example.invalid', TOKEN);
+  try {
+    const calls = [];
+    let ended;
+    const rt = makeRuntime({ speechEnabled: true, speech: ['케어센스 사용', '3개', '응'], tts: true,
+      fetch: async (url, init) => {
+        assert(String(url).endsWith('/chat'));
+        calls.push(JSON.parse(init.body));
+        return Response.json(calls.length === 1 ?
+          { status: 'clarification_required', message: '몇 개요?', clarification: { options: [] } } :
+          { status: 'confirmation_required', message: '3개를 처리할까요?', confirmation: { id: 'confirm-demo' } });
+      } });
+    rt.globals.speechSynthesis.synthesize = async () => ({ abort() {} });
+    rt.globals.SpeechAudioPlayer = class {
+      audioPlayer = { onEnded(fn) { ended = fn; }, onError() {} };
+      play() {}
+      destroy() {}
+    };
+    const p = await openPage(ws, 'pages/agent/agent.ink', rt);
+    await p.call('toggleVoiceLoop');
+    assert(calls.length === 1 && p.data().playing, 'no follow-up while TTS is playing');
+    ended();
+    await tick(40);
+    assert(calls.length === 2 && calls[1].message === '3개' && calls[1].auto_listening);
+    assert(p.data().view === 'confirm' && rt.state.speech[0] === '응');
+  } finally {
+    assert(path.dirname(ws) === os.tmpdir() && path.basename(ws).startsWith('aiui-ws-'));
+    fs.rmSync(ws, { recursive: true, force: true });
+  }
 });
 
 await check('RV101 logic: inventory arrows, Backspace cancellation and repeated Enter', async () => {
@@ -468,6 +539,10 @@ if (WITH_SERVER) {
     if (fs.existsSync(path.join(AGENT, 'pages/agent/agent.ink'))) {
       const { agentScenarios } = await import(pathToFileURL(path.join(here, 'agent-scenarios.mjs')));
       await agentScenarios({ check, assert, tick, openPage, makeRuntime, makeImage, prepareWorkspace, Backend, TOKEN, tmp });
+    }
+    {
+      const { rv101FlowScenarios } = await import(pathToFileURL(path.join(here, 'rv101-flow-scenarios.mjs')));
+      await rv101FlowScenarios({ check, assert, tick, openPage, makeRuntime, prepareWorkspace, Backend, TOKEN, ROOT, PYTHON });
     }
   } finally {
     await backend.stop();

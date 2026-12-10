@@ -6,12 +6,14 @@
 </script>
 
 <script setup>
+import wx from 'wx';
 import { isServerConfigured } from '../../lib/api-client.js';
 import { CONFIG } from '../../lib/config.js';
-import { capturePhoto, detectCodesOnDevice, recognizeOnce, speakText, speechAvailable } from '../../lib/device.js';
+import { capturePhoto, detectCodesOnDevice, recognizeOnce, speakText, speakThenListen, speechAvailable } from '../../lib/device.js';
 import { agentClient, sessionId, statusLabel, transportError } from '../../lib/agent-client.js';
 import { strings } from '../../lib/i18n.js';
 import { acceptEnter, stepSelection } from '../../lib/glass-keys.js';
+import { queryText, transcriptIssue } from '../../lib/voice-router.js';
 
 // SpeechRecognition failure -> stt_status sent to the server (the server answers STT_* without calling the model)
 function sttStatus(error) {
@@ -40,33 +42,75 @@ export default {
     confirmation: null,
     action: null,
     options: [],
+    qrProduct: null,
+    voiceLoop: false,
+    playing: false,
     keySelection: '',
   },
 
-  onLoad() {
+  onLoad(query) {
     const t = strings();
+    // sentence spoken on the home screen ("스티렌정 성분 알려줘"): sent once, as voice input, when the page shows
+    this.initialText = query && query.q ? queryText(query.q).slice(0, 1000) : '';
     this.session = sessionId(false);
     this.busy = false;
+    this.voiceGeneration = 0;
     this.setData({ t, configured: isServerConfigured(), message: t.agHint });
   },
 
   onShow() {
+    this.hidden = false;
     this.setData({ configured: isServerConfigured() });
+    if (this.initialText) {
+      const text = this.initialText;
+      this.initialText = '';
+      if (!this.data.configured) { this.fail('NOT_CONFIGURED', this.data.t.errNotConfigured); return; }
+      this.setData({ heard: text });
+      return this.send(text, 'voice', { status: 'ok' });
+    }
   },
 
   // clear the previous result before every new action, so an old message is never read as the new outcome
   reset(view, statusText) {
-    this.setData({ view, statusText: statusText || '', message: '', errorCode: '', demo: false, options: [], keySelection: '' });
+    this.setData({ view, statusText: statusText || '', message: '', errorCode: '', demo: false, options: [],
+      qrProduct: null, keySelection: '' });
   },
 
   fail(code, text) {
     this.setData({ view: 'error', statusText: this.data.t.agFailed, errorCode: code, message: text, confirmation: null });
   },
 
-  async talk() {
+  toggleVoiceLoop() {
+    if (this.data.voiceLoop) return this.stopVoiceLoop();
+    if (this.busy || !this.data.configured || !speechAvailable()) return this.talk();
+    this.setData({ voiceLoop: true });
+    return this.talk(true);
+  },
+
+  stopVoiceLoop() {
+    this.voiceGeneration++;
+    this.setData({ voiceLoop: false, playing: false, statusText: this.data.playing ? '' : this.data.statusText });
+    if (this.stopPlayback) { const stop = this.stopPlayback; this.stopPlayback = null; stop(); }
+    if (this.stopSpeech) { const stop = this.stopSpeech; this.stopSpeech = null; stop(); }
+  },
+
+  async listenAfterReply(message) {
+    const generation = ++this.voiceGeneration;
+    this.setData({ playing: true, statusText: this.data.t.agPlaying });
+    await speakThenListen(message, (stop) => { this.stopPlayback = stop; });
+    if (generation !== this.voiceGeneration || this.hidden || !this.data.voiceLoop) return;
+    this.stopPlayback = null;
+    this.setData({ playing: false });
+    return this.talk(true);
+  },
+
+  async talk(automatic) {
     const { t } = this.data;
-    if (this.busy) return;
+    if (this.busy || this.data.playing) return;
+    const handsFree = automatic === true;
     if (!this.data.configured) { this.fail('NOT_CONFIGURED', t.errNotConfigured); return; }
+    const previous = { ...this.data };
+    this.busy = true;
     this.reset('listening', t.agListening);
     this.setData({ heard: '' });
     let text = '';
@@ -80,12 +124,21 @@ export default {
       } catch (error) {
         if (String((error && error.message) || '') === 'SPEECH_CANCELLED') {
           this.stopSpeech = null;
-          this.setData({ view: 'idle', statusText: '', message: t.agHint });
+          this.busy = false;
+          this.setData({ view: previous.view, statusText: '', message: previous.message || t.agHint,
+            options: previous.options, qrProduct: previous.qrProduct });
           return;
         }
         stt = sttStatus(error);
       }
       this.stopSpeech = null;
+    }
+    this.busy = false;
+    if (handsFree && stt.status !== 'ok') {
+      this.stopVoiceLoop();
+      this.setData({ view: previous.view, statusText: '', message: previous.message || sttText(stt, t),
+        options: previous.options, qrProduct: previous.qrProduct });
+      return;
     }
     if (stt.status !== 'ok') {
       // shown locally and also logged by the server as STT_* (no model call, never "AI did not understand")
@@ -95,7 +148,12 @@ export default {
       return;
     }
     this.setData({ heard: text });
-    await this.send(text, 'voice', stt);
+    if (transcriptIssue(text) === 'non_korean') {
+      if (handsFree) this.stopVoiceLoop();
+      this.setData({ view: 'error', statusText: t.agFailed, errorCode: 'STT_NON_KOREAN', message: t.sttNonKorean });
+      return;
+    }
+    await this.send(text, 'voice', { ...stt, autoListen: handsFree });
   },
 
   // typed/canned input (simulator, tests); same server path as voice
@@ -132,7 +190,10 @@ export default {
     const { t } = this.data;
     const llm = d.llm || {};
     const demo = Boolean(d.is_demo) || llm.live === false;
-    const base = { statusText: statusLabel(d.status, t), message: d.message || '', demo, errorCode: '', options: [] };
+    const result = d.result || {};
+    const isQr = d.status === 'success' && (d.tools || []).some((tool) => tool.name === 'media.inventory_qr');
+    const base = { statusText: statusLabel(d.status, t), message: d.message || '', demo, errorCode: '', options: [],
+      qrProduct: isQr ? result.product : null };
     if (d.status === 'confirmation_required' && d.confirmation) {
       this.setData(Object.assign(base, { view: 'confirm', confirmation: d.confirmation, action: null }));
     } else if (d.status === 'action_required' && d.action) {
@@ -148,7 +209,12 @@ export default {
     } else {
       this.setData(Object.assign(base, { view: 'done', confirmation: null, action: null }));
     }
-    if (this.data.message) speakText(this.data.message);
+    if (this.hidden) return;
+    if (this.data.voiceLoop && !isQr && ['success', 'clarification_required'].includes(d.status)) {
+      this.listenAfterReply(this.data.message);
+    } else if (this.data.message) {
+      speakText(this.data.message);
+    }
   },
 
   // action_required -> camera -> (on-device QR decode) -> upload; each stage reports its own failure
@@ -172,9 +238,20 @@ export default {
       const codes = await detectCodesOnDevice(photo); // null = no on-device decoder: the server decodes the photo
       if (codes && codes.length) code = codes[0];
     }
-    const r = await agentClient.media(this.session, action.purpose, action.action_id, code, code ? null : photo);
-    this.busy = false;
-    this.handle(r);
+    try {
+      const r = await agentClient.media(this.session, action.purpose, action.action_id, code, code ? null : photo);
+      if (!r.ok && !(r.data && r.data.status)) {
+        const e = transportError(r, t);
+        this.setData({ view: 'capture', statusText: t.agCapture, errorCode: e.code,
+          message: (code ? t.agErrCodeLookup : t.errUpload) + ' · ' + e.text });
+        return;
+      }
+      this.handle(r);
+    } catch (error) {
+      this.setData({ view: 'capture', statusText: t.agCapture, errorCode: 'MEDIA_UPLOAD_FAILED', message: t.errUpload });
+    } finally {
+      this.busy = false;
+    }
   },
 
   async pick(e) {
@@ -182,6 +259,15 @@ export default {
     const label = ds.label || '';
     if (label) await this.sendText(label);
   },
+
+  openQrStock(action) {
+    if (this.busy || !this.data.qrProduct) return;
+    const id = encodeURIComponent(this.data.qrProduct.product_id);
+    wx.navigateTo({ url: '/pages/inventory/inventory?qrProductId=' + id + '&qrAction=' + action });
+  },
+
+  qrUse() { this.openQrStock('use'); },
+  qrReceipt() { this.openQrStock('receipt'); },
 
   async confirm() {
     const { t } = this.data;
@@ -210,13 +296,14 @@ export default {
   // RV101 touchpad/keys (documented key-up codes, same pattern as the other pages): Up/Down select, Enter runs,
   // Backspace = cancel the pending confirmation / capture, or stop listening. On a confirmation, Cancel is first.
   keyOptions() {
-    const { t, view, options } = this.data;
-    const talk = [[t.agTalk, 'talk'], [t.agNew, 'newChat']];
+    const { t, view, options, qrProduct, voiceLoop, playing } = this.data;
+    if (playing || (view === 'listening' && voiceLoop)) return [[t.agStopVoice, 'stopVoiceLoop']];
+    const talk = [[t.agTalk, 'talk'], [voiceLoop ? t.agStopVoice : t.agContinueVoice, 'toggleVoiceLoop'], [t.agNew, 'newChat']];
     if (view === 'confirm') return [[t.agCancelBtn, 'cancel'], [t.agConfirmBtn, 'confirm'], ...talk];
     if (view === 'capture') return [[t.agCaptureBtn, 'capture'], [t.agCancelBtn, 'cancel'], ...talk];
     if (view === 'clarify') return [...options.map((o) => [o.label, 'pick', { label: o.label }]), ...talk];
     if (['thinking', 'uploading', 'listening'].includes(view)) return [];
-    return talk;
+    return qrProduct ? [[t.qrUse, 'qrUse'], [t.qrReceipt, 'qrReceipt'], ...talk] : talk;
   },
 
   onKeyUp(event) {
@@ -224,13 +311,14 @@ export default {
     const { code } = event;
     if (code === 'Backspace') {
       event.preventDefault();
+      if (this.data.voiceLoop && (this.stopPlayback || this.stopSpeech)) return this.stopVoiceLoop();
       if (this.stopSpeech) { const stop = this.stopSpeech; this.stopSpeech = null; stop(); return; }
       if (!this.busy && (this.data.view === 'confirm' || this.data.view === 'capture')) return this.cancel();
       return;
     }
     if (!['ArrowUp', 'ArrowDown', 'Enter'].includes(code)) return;
     event.preventDefault();
-    if (this.busy) return;
+    if (this.busy && !(this.data.voiceLoop && this.data.view === 'listening')) return;
     const opts = this.keyOptions();
     if (!opts.length) return;
     const view = this.data.view;
@@ -243,13 +331,15 @@ export default {
     if (code === 'Enter' && acceptEnter(this)) return this[method](arg);
   },
 
-  onHide() { if (this.stopSpeech) { const stop = this.stopSpeech; this.stopSpeech = null; stop(); } },
+  onHide() { this.hidden = true; this.stopVoiceLoop(); },
+  onUnload() { this.onHide(); },
 
   newChat() {
     if (this.busy) return;
+    this.stopVoiceLoop();
     this.session = sessionId(true);
     this.setData({ view: 'idle', heard: '', statusText: '', message: this.data.t.agHint, errorCode: '', demo: false,
-      confirmation: null, action: null, options: [], keySelection: '' });
+      confirmation: null, action: null, options: [], qrProduct: null, keySelection: '' });
   },
 };
 </script>
@@ -274,10 +364,16 @@ export default {
     <view class="col" ink:if="{{view === 'clarify' && options.length}}">
       <button tabindex="{{10 + index}}" class="act" ink:for="{{options}}" data-label="{{item.label}}" bindtap="pick">{{item.label}}</button>
     </view>
-    <view class="row" ink:if="{{view !== 'thinking' && view !== 'uploading' && view !== 'listening'}}">
-      <button tabindex="30" class="item" bindtap="talk">{{t.agTalk}}</button>
-      <button tabindex="31" class="act" bindtap="newChat">{{t.agNew}}</button>
+    <view class="row" ink:if="{{qrProduct}}">
+      <button tabindex="3" class="act" bindtap="qrUse">{{t.qrUse}}</button>
+      <button tabindex="4" class="act" bindtap="qrReceipt">{{t.qrReceipt}}</button>
     </view>
+    <view class="row" ink:if="{{view !== 'thinking' && view !== 'uploading' && view !== 'listening' && !playing}}">
+      <button tabindex="30" class="item" bindtap="talk">{{t.agTalk}}</button>
+      <button tabindex="31" class="act" bindtap="toggleVoiceLoop">{{voiceLoop ? t.agStopVoice : t.agContinueVoice}}</button>
+      <button tabindex="32" class="act" bindtap="newChat">{{t.agNew}}</button>
+    </view>
+    <button class="act" ink:if="{{voiceLoop && (view === 'listening' || playing)}}" bindtap="stopVoiceLoop">{{t.agStopVoice}}</button>
   </view>
 </page>
 

@@ -59,7 +59,7 @@ def _cite(h: dict) -> dict[str, Any]:
 def _result(**kw) -> dict[str, Any]:
     base = {"answer": "", "steps": [], "citations": [], "safety_notes": [], "answerable": False, "reason": None,
             "model_used": "none", "mode": "extractive", "is_demo": False, "verified_manual": False, "product": None,
-            "product_candidates": [], "warnings": [], "disclaimer": DISCLAIMER, "other_sources": []}
+            "product_candidates": [], "warnings": [], "disclaimer": DISCLAIMER, "other_sources": [], "topics": []}
     base.update(kw)
     return base
 
@@ -416,6 +416,18 @@ def _answer(conn, settings, question: str, *, product_id, model, version, use_ll
                              found["query_terms"] + ["경고", "주의"])
         return _result(reason="unsafe_request", product=prod, answer=UNSAFE, safety_notes=notes,
                        is_demo=any(d["is_demo"] for d in docs), citations=[n["citation"] for n in notes][:3])
+    if not hits and (not found["query_terms"] or _BROAD.search(q)):
+        # "사용법 알려줘": the registered material may cover only some topics (e.g. assembly only). Show what it
+        # covers, with document / version / page, so the wearer can ask one of those instead of a dead end.
+        topics = scope_topics(conn, chosen["product_id"])
+        if topics:
+            names = ", ".join(tp["section"] for tp in topics[:6])
+            first = topics[0]
+            return _result(reason="scope_overview", product=prod, topics=topics, is_demo=any(d["is_demo"] for d in docs),
+                           citations=[{k: tp[k] for k in ("document_id", "title", "version", "page", "section")}
+                                      for tp in topics[:6]],
+                           answer=f"{chosen['name']} 등록 자료({first['title']} v{first['version']})는 {names} 내용을 다룹니다. "
+                                  f"이 중에서 궁금한 항목을 말하거나 선택하세요.")
     if not hits:
         return _result(reason="not_in_manual", product=prod, answer=NOT_IN_MANUAL, is_demo=any(d["is_demo"] for d in docs),
                        warnings=[] if found["query_terms"] else ["question_has_no_searchable_words"])
@@ -459,6 +471,21 @@ def _answer(conn, settings, question: str, *, product_id, model, version, use_ll
                    model_used=used, mode=mode, is_demo=bool(doc["is_demo"]),
                    verified_manual=doc["approval_status"] == "approved" and not doc["is_demo"],
                    warnings=warnings, other_sources=[_cite(h) for h in others[:3]])
+
+
+_BROAD = re.compile(r"(사용\s*법|사용\s*방법|사용하는\s*법|쓰는\s*법|어떻게\s*(써|쓰|사용)|사용\s*안내|설명서|매뉴얼|"
+                    r"뭘\s*알\s*수|무엇을\s*알|how to use)", re.I)
+
+
+def scope_topics(conn: sqlite3.Connection, product_id: str) -> list[dict[str, Any]]:
+    """Sections of the product's searchable documents (first page each), in document order."""
+    rows = conn.execute(
+        f"SELECT c.document_id, c.section, MIN(c.page_start) page, MIN(c.chunk_index) ci, d.manual_title, d.manual_version "
+        f"FROM manual_chunks c JOIN manual_documents d ON d.id = c.document_id WHERE {gs.SEARCHABLE} "
+        f"AND d.product_id = ? AND c.quarantined = 0 AND c.section IS NOT NULL AND c.section != '' "
+        f"GROUP BY c.document_id, c.section ORDER BY d.revision_date DESC, ci", (product_id,)).fetchall()
+    return [{"document_id": r["document_id"], "section": r["section"], "page": r["page"], "title": r["manual_title"],
+             "version": r["manual_version"]} for r in rows][:12]
 
 
 def _pub(p: dict) -> dict[str, Any]:
